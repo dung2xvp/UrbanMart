@@ -1,9 +1,9 @@
 package com.haui.UrbanMart.dto.request;
 
-import lombok.Getter;
-import lombok.Setter;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 
-@Getter
-@Setter
-public class CancelOrderRequest {
+public record CancelOrderRequest(
+        @NotBlank @Size(max = 500) String reason
+) {
 }

@@ -23,11 +23,10 @@ public class CartController {
 
     @GetMapping
     public ApiResponse<CartResponse> getCart(
-            @AuthenticationPrincipal CustomUserDetails currentUser,
-            @RequestParam UUID branchId
+            @AuthenticationPrincipal CustomUserDetails currentUser
     ) {
         return ApiResponse.success("Lay gio hang thanh cong",
-                cartService.getCart(currentUser.getId(), branchId));
+                cartService.getCart(currentUser.getId()));
     }
 
     @PostMapping("/items")
@@ -60,10 +59,9 @@ public class CartController {
 
     @DeleteMapping
     public ApiResponse<Void> clearCart(
-            @AuthenticationPrincipal CustomUserDetails currentUser,
-            @RequestParam UUID branchId
+            @AuthenticationPrincipal CustomUserDetails currentUser
     ) {
-        cartService.clearCart(currentUser.getId(), branchId);
+        cartService.clearCart(currentUser.getId());
         return ApiResponse.success("Xoa gio hang thanh cong", null);
     }
 }

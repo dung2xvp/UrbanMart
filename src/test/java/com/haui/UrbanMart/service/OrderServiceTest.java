@@ -9,6 +9,8 @@ import com.haui.UrbanMart.entity.Product;
 import com.haui.UrbanMart.repository.OrderItemRepository;
 import com.haui.UrbanMart.repository.OrderPromotionRepository;
 import com.haui.UrbanMart.repository.OrderRepository;
+import com.haui.UrbanMart.repository.OrderReviewRepository;
+import com.haui.UrbanMart.repository.ProductReviewRepository;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -46,6 +48,10 @@ class OrderServiceTest {
         OrderItemRepository orderItemRepository = mock(OrderItemRepository.class);
         OrderPromotionRepository orderPromotionRepository =
                 mock(OrderPromotionRepository.class);
+        OrderReviewRepository orderReviewRepository =
+                mock(OrderReviewRepository.class);
+        ProductReviewRepository productReviewRepository =
+                mock(ProductReviewRepository.class);
         InventoryService inventoryService = mock(InventoryService.class);
         when(orderRepository.findByIdAndCustomer_Id(orderId, customerId))
                 .thenReturn(Optional.of(order));
@@ -57,6 +63,9 @@ class OrderServiceTest {
                 .thenReturn(List.of(item));
         when(orderPromotionRepository.findFirstByOrder_IdOrderByCreatedAtAsc(orderId))
                 .thenReturn(Optional.empty());
+        when(orderReviewRepository.existsByOrder_Id(orderId)).thenReturn(false);
+        when(productReviewRepository.findReviewedProductIdsByOrder(orderId))
+                .thenReturn(java.util.Set.of());
 
         OrderService orderService = new OrderService(
                 null,
@@ -66,6 +75,8 @@ class OrderServiceTest {
                 orderRepository,
                 orderItemRepository,
                 orderPromotionRepository,
+                orderReviewRepository,
+                productReviewRepository,
                 null,
                 null,
                 inventoryService,

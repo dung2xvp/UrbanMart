@@ -32,6 +32,10 @@ public class BranchInventoryLot {
     @JoinColumn(name = "inventory_id", nullable = false)
     private BranchInventory inventory;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "stock_request_item_id")
+    private StockRequestItem stockRequestItem;
+
     @Column(name = "quantity", nullable = false)
     private int quantity;
 

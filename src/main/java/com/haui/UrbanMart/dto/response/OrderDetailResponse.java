@@ -12,6 +12,7 @@ import lombok.Getter;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 @Getter
@@ -37,8 +38,13 @@ public class OrderDetailResponse {
     private OffsetDateTime receiveTo;
     private OffsetDateTime deliveredAt;
     private OffsetDateTime completedAt;
+    private String cancelReason;
+    private OffsetDateTime cancelledAt;
     private String promotionCode;
     private List<OrderItemResponse> items;
+    private boolean orderReviewed;
+    private boolean canReviewOrder;
+    private boolean allItemsReviewed;
 
     public static OrderDetailResponse from(Order order, List<OrderItem> items) {
         return from(order, items, null);
@@ -49,6 +55,55 @@ public class OrderDetailResponse {
             List<OrderItem> items,
             String promotionCode
     ) {
+        return from(order, items, promotionCode, false, false, Set.of());
+    }
+
+    public static OrderDetailResponse from(
+            Order order,
+            List<OrderItem> items,
+            String promotionCode,
+            boolean orderReviewed,
+            Set<UUID> reviewedProductIds
+    ) {
+        return from(
+                order,
+                items,
+                promotionCode,
+                true,
+                orderReviewed,
+                reviewedProductIds
+        );
+    }
+
+    public static OrderDetailResponse from(
+            Order order,
+            List<OrderItem> items,
+            String promotionCode,
+            boolean reviewStatusApplicable,
+            boolean orderReviewed,
+            Set<UUID> reviewedProductIds
+    ) {
+        boolean completed = order.getStatus() == OrderStatus.COMPLETED;
+        boolean canReviewOrder = reviewStatusApplicable
+                && completed
+                && !orderReviewed;
+        List<OrderItemResponse> itemResponses = items.stream()
+                .map(item -> {
+                    UUID productId = item.getProduct() == null
+                            ? null
+                            : item.getProduct().getId();
+                    boolean reviewed = productId != null
+                            && reviewedProductIds.contains(productId);
+                    return OrderItemResponse.from(
+                            item,
+                            reviewed,
+                            reviewStatusApplicable && completed && !reviewed
+                    );
+                })
+                .toList();
+        boolean allItemsReviewed = reviewStatusApplicable
+                && !itemResponses.isEmpty()
+                && itemResponses.stream().allMatch(OrderItemResponse::isReviewed);
         return new OrderDetailResponse(
                 order.getId(),
                 order.getOrderCode(),
@@ -70,8 +125,13 @@ public class OrderDetailResponse {
                 order.getReceiveTo(),
                 order.getDeliveredAt(),
                 order.getCompletedAt(),
+                order.getCancelReason(),
+                order.getCancelledAt(),
                 promotionCode,
-                items.stream().map(OrderItemResponse::from).toList()
+                itemResponses,
+                orderReviewed,
+                canReviewOrder,
+                allItemsReviewed
         );
     }
 }

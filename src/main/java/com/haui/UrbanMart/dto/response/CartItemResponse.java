@@ -12,9 +12,11 @@ import java.util.UUID;
 public class CartItemResponse {
     private UUID itemId;
     private UUID productId;
+    private UUID branchId;
     private String productName;
     private String imageUrl;
     private int quantity;
+    private int stock;
     private BigDecimal basePrice;
     private BigDecimal unitPrice;
     private BigDecimal discountPercent;

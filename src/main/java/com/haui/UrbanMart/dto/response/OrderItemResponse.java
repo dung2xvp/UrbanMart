@@ -18,8 +18,18 @@ public class OrderItemResponse {
     private int quantity;
     private BigDecimal unitPrice;
     private BigDecimal totalPrice;
+    private boolean reviewed;
+    private boolean canReview;
 
     public static OrderItemResponse from(OrderItem item) {
+        return from(item, false, false);
+    }
+
+    public static OrderItemResponse from(
+            OrderItem item,
+            boolean reviewed,
+            boolean canReview
+    ) {
         return new OrderItemResponse(
                 item.getProduct() == null ? null : item.getProduct().getId(),
                 item.getProductName(),
@@ -28,7 +38,9 @@ public class OrderItemResponse {
                 item.getUnit(),
                 item.getQuantity(),
                 item.getUnitPrice(),
-                item.getTotalPrice()
+                item.getTotalPrice(),
+                reviewed,
+                canReview
         );
     }
 }

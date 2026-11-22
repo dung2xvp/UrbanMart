@@ -13,8 +13,16 @@ public interface CartItemRepository extends JpaRepository<CartItem, UUID> {
     @EntityGraph(attributePaths = "product")
     List<CartItem> findAllByCartId(UUID cartId);
 
-    Optional<CartItem> findByCartIdAndProductId(UUID cartId, UUID productId);
+    @EntityGraph(attributePaths = "product")
+    List<CartItem> findAllByCartIdAndBranchId(UUID cartId, UUID branchId);
+
+    Optional<CartItem> findByCartIdAndBranchIdAndProductId(
+            UUID cartId,
+            UUID branchId,
+            UUID productId
+    );
 
     Optional<CartItem> findByIdAndCartUserId(UUID itemId, UUID userId);
     void deleteAllByCartId(UUID cartId);
+    void deleteAllByCartIdAndBranchId(UUID cartId, UUID branchId);
 }

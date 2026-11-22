@@ -5,6 +5,7 @@ import com.haui.UrbanMart.dto.request.ProductReviewRequest;
 import com.haui.UrbanMart.dto.request.ReviewType;
 import com.haui.UrbanMart.dto.response.AdminReviewResponse;
 import com.haui.UrbanMart.dto.response.BranchReviewPageResponse;
+import com.haui.UrbanMart.dto.response.OrderReviewStatusResponse;
 import com.haui.UrbanMart.dto.response.ProductReviewPageResponse;
 import com.haui.UrbanMart.dto.response.ReviewCreatedResponse;
 import com.haui.UrbanMart.entity.Branch;
@@ -35,6 +36,7 @@ import java.time.OffsetDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 @Service
@@ -48,6 +50,41 @@ public class ReviewService {
     private final OrderItemRepository orderItemRepository;
     private final BranchRepository branchRepository;
     private final ReviewSearchRepository reviewSearchRepository;
+
+    @Transactional(readOnly = true)
+    public OrderReviewStatusResponse getReviewStatus(UUID customerId, UUID orderId) {
+        Order order = orderRepository.findByIdAndCustomer_Id(orderId, customerId)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy đơn hàng"));
+
+        boolean completed = order.getStatus() == OrderStatus.COMPLETED;
+        boolean orderReviewed = orderReviewRepository.existsByOrder_Id(orderId);
+        Set<UUID> reviewedProductIds =
+                productReviewRepository.findReviewedProductIdsByOrder(orderId);
+
+        List<OrderReviewStatusResponse.Item> items =
+                orderItemRepository.findAllByOrder_IdOrderByProduct_IdAsc(orderId).stream()
+                        .filter(item -> item.getProduct() != null)
+                        .map(item -> {
+                            UUID productId = item.getProduct().getId();
+                            boolean reviewed = reviewedProductIds.contains(productId);
+                            return new OrderReviewStatusResponse.Item(
+                                    productId,
+                                    reviewed,
+                                    completed && !reviewed
+                            );
+                        })
+                        .toList();
+        boolean allItemsReviewed = !items.isEmpty()
+                && items.stream().allMatch(OrderReviewStatusResponse.Item::reviewed);
+
+        return new OrderReviewStatusResponse(
+                orderId,
+                orderReviewed,
+                completed && !orderReviewed,
+                allItemsReviewed,
+                items
+        );
+    }
 
     @Transactional
     public ReviewCreatedResponse createOrderReview(

@@ -14,9 +14,11 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -28,19 +30,12 @@ public class CartService {
     private final ProductRepository productRepository;
     private final BranchInventoryRepository branchInventoryRepository;
     private final ProductPricingService productPricingService;
-    @Transactional(readOnly = true)
-    public CartResponse getCart(UUID userId, UUID branchId) {
-        validateSellingBranch(branchId);
 
-        return cartRepository.findByUserIdAndBranchId(userId, branchId)
+    @Transactional(readOnly = true)
+    public CartResponse getCart(UUID userId) {
+        return cartRepository.findByUserId(userId)
                 .map(this::buildCartResponse)
-                .orElseGet(() -> new CartResponse(
-                        null,
-                        branchId,
-                        List.of(),
-                        0,
-                        BigDecimal.ZERO
-                ));
+                .orElseGet(() -> new CartResponse(null, List.of(), 0, BigDecimal.ZERO));
     }
     @Transactional
     public CartResponse addItem(UUID userId, AddCartItemRequest request) {
@@ -63,23 +58,27 @@ public class CartService {
                         "Sản phẩm không được bán tại chi nhánh này"
                 ));
 
-        Cart cart = cartRepository.findByUserIdAndBranchId(userId, branch.getId())
+        User user = userRepository.findForUpdateById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Không tìm thấy người dùng"
+                ));
+        Cart cart = cartRepository.findForUpdateByUserId(userId)
                 .orElseGet(() -> {
-                    User user = userRepository.findById(userId)
-                            .orElseThrow(() -> new ResourceNotFoundException(
-                                    "Không tìm thấy người dùng"
-                            ));
                     Cart newCart = new Cart();
                     newCart.setUser(user);
-                    newCart.setBranch(branch);
                     return cartRepository.save(newCart);
                 });
         CartItem item = cartItemRepository
-                .findByCartIdAndProductId(cart.getId(), product.getId())
+                .findByCartIdAndBranchIdAndProductId(
+                        cart.getId(),
+                        branch.getId(),
+                        product.getId()
+                )
                 .orElseGet(() -> {
                     CartItem newItem = new CartItem();
                     newItem.setCart(cart);
                     newItem.setProduct(product);
+                    newItem.setBranch(branch);
                     newItem.setQuantity(0);
                     return newItem;
                 });
@@ -96,14 +95,25 @@ public class CartService {
         return buildCartResponse(cart);
     }
 
-    public CartResponse updateItem(UUID userId, UUID itemId,
-                                   UpdateCartItemRequest request) {
+    @Transactional
+    public CartResponse updateItem(
+            UUID userId,
+            UUID itemId,
+            UpdateCartItemRequest request
+    ) {
+        userRepository.findForUpdateById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Không tìm thấy người dùng"
+                ));
         CartItem item = cartItemRepository.findByIdAndCartUserId(itemId, userId)
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Không tìm thấy sản phẩm trong giỏ hàng"
                 ));
 
-        UUID branchId = item.getCart().getBranch().getId();
+        Branch branch = request.getBranchId() == null
+                ? item.getBranch()
+                : validateSellingBranch(request.getBranchId());
+        UUID branchId = branch.getId();
         UUID productId = item.getProduct().getId();
 
         BranchInventory inventory = branchInventoryRepository
@@ -112,22 +122,45 @@ public class CartService {
                         "Sản phẩm hiện không còn được bán tại chi nhánh này"
                 ));
 
-        if (request.getQuantity() > inventory.getStockQuantity()) {
+        CartItem destinationItem = branchId.equals(item.getBranch().getId())
+                ? null
+                : cartItemRepository.findByCartIdAndBranchIdAndProductId(
+                        item.getCart().getId(),
+                        branchId,
+                        productId
+                ).orElse(null);
+        int updatedQuantity = request.getQuantity()
+                + (destinationItem == null ? 0 : destinationItem.getQuantity());
+        if (updatedQuantity > inventory.getStockQuantity()) {
             throw new BadRequestException(
                     "Số lượng yêu cầu vượt quá tồn kho hiện tại"
             );
         }
 
-        item.setQuantity(request.getQuantity());
-        item.setUnitPrice(productPricingService.getCurrentPrice(
+        BigDecimal currentPrice = productPricingService.getCurrentPrice(
                 item.getProduct()
-        ).price());
-        cartItemRepository.save(item);
+        ).price();
+        if (destinationItem != null) {
+            destinationItem.setQuantity(updatedQuantity);
+            destinationItem.setUnitPrice(currentPrice);
+            cartItemRepository.save(destinationItem);
+            cartItemRepository.delete(item);
+        } else {
+            item.setBranch(branch);
+            item.setQuantity(request.getQuantity());
+            item.setUnitPrice(currentPrice);
+            cartItemRepository.save(item);
+        }
 
         return buildCartResponse(item.getCart());
     }
 
+    @Transactional
     public void removeItem(UUID userId, UUID itemId) {
+        userRepository.findForUpdateById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Không tìm thấy người dùng"
+                ));
         CartItem item = cartItemRepository.findByIdAndCartUserId(itemId, userId)
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "Không tìm thấy sản phẩm trong giỏ hàng"
@@ -136,10 +169,13 @@ public class CartService {
         cartItemRepository.delete(item);
     }
 
-    public void clearCart(UUID userId, UUID branchId) {
-        validateSellingBranch(branchId);
-
-        cartRepository.findByUserIdAndBranchId(userId, branchId)
+    @Transactional
+    public void clearCart(UUID userId) {
+        userRepository.findForUpdateById(userId)
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Không tìm thấy người dùng"
+                ));
+        cartRepository.findForUpdateByUserId(userId)
                 .ifPresent(cart ->
                         cartItemRepository.deleteAllByCartId(cart.getId())
                 );
@@ -150,22 +186,57 @@ public class CartService {
         BigDecimal totalAmount = BigDecimal.ZERO;
 
         List<CartItem> cartItems = cartItemRepository.findAllByCartId(cart.getId());
-        Map<UUID, ProductPrice> prices = productPricingService.getCurrentPrices(
-                cartItems.stream().map(item -> item.getProduct()).toList()
+        if (cartItems.isEmpty()) {
+            return new CartResponse(cart.getId(), List.of(), 0, BigDecimal.ZERO);
+        }
+        List<Product> products = cartItems.stream()
+                .map(CartItem::getProduct)
+                .collect(Collectors.toMap(
+                        Product::getId,
+                        product -> product,
+                        (first, duplicate) -> first
+                ))
+                .values()
+                .stream()
+                .toList();
+        Map<UUID, ProductPrice> prices = productPricingService.getCurrentPrices(products);
+        Map<UUID, Map<UUID, Integer>> stockByBranchAndProduct = new HashMap<>();
+        Map<UUID, List<UUID>> productIdsByBranch = cartItems.stream()
+                .collect(Collectors.groupingBy(
+                        item -> item.getBranch().getId(),
+                        Collectors.mapping(item -> item.getProduct().getId(), Collectors.toList())
+                ));
+        productIdsByBranch.forEach((branchId, productIds) ->
+                stockByBranchAndProduct.put(
+                        branchId,
+                        branchInventoryRepository
+                                .findAllByBranchIdAndProduct_IdIn(branchId, productIds)
+                                .stream()
+                                .collect(Collectors.toMap(
+                                        inventory -> inventory.getProduct().getId(),
+                                        BranchInventory::getStockQuantity
+                                ))
+                )
         );
 
         for (CartItem item : cartItems) {
             UUID productId = item.getProduct().getId();
+            UUID branchId = item.getBranch().getId();
             ProductPrice productPrice = prices.get(productId);
+            int stock = stockByBranchAndProduct
+                    .getOrDefault(branchId, Map.of())
+                    .getOrDefault(productId, 0);
             BigDecimal subtotal = productPrice.price()
                     .multiply(BigDecimal.valueOf(item.getQuantity()));
 
             responseItems.add(new CartItemResponse(
                     item.getId(),
                     productId,
+                    branchId,
                     item.getProduct().getName(),
                     item.getProduct().getImageUrl(),
                     item.getQuantity(),
+                    stock,
                     productPrice.basePrice(),
                     productPrice.price(),
                     productPrice.discountPercent(),
@@ -179,7 +250,6 @@ public class CartService {
 
         return new CartResponse(
                 cart.getId(),
-                cart.getBranch().getId(),
                 responseItems,
                 responseItems.size(),
                 totalAmount

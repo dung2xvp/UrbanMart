@@ -165,6 +165,8 @@ public class RecipeAiSuggestionService {
         return new RecipeAiSuggestionsResponse.Ingredient(
                 ingredient.getProduct().getId(),
                 ingredient.getProduct().getName(),
+                ingredient.getProduct().getImageUrl(),
+                ingredient.getProduct().getBasePrice(),
                 ingredient.getProduct().getUnit(),
                 ingredient.getQuantity(),
                 ingredient.isRequired(),

@@ -44,6 +44,10 @@ public class InventoryMovement {
     private Order order;
 
     @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "stock_request_item_id")
+    private StockRequestItem stockRequestItem;
+
+    @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "performed_by")
     private User performedBy;
 

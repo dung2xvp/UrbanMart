@@ -45,7 +45,7 @@ Các migration trong dự án được chạy thủ công bằng `psql`, không 
 **Trên macOS/Linux:**
 ```bash
 cd db/migrations
-for f in V1__extensions_and_enums.sql V2__users_and_addresses.sql V3__branches_catalog_inventory.sql V4__wishlist_and_cart.sql V5__cart_uniqueness_constraints.sql V6__product_discounts.sql V7__daily_fresh_products.sql V8__product_sku_sequence.sql V9__orders_payments_and_promotions.sql V10__inventory_reservations_and_movements.sql V11__backfill_branch_inventory_products.sql V12__branch_inventory_expiry_lots.sql V13__order_handover_confirmation.sql V14__voucher_details_and_conditions.sql V15__notifications.sql V16__recipes.sql V17__reviews.sql V18__food_incompatibilities.sql V19__fixed_branch_delivery_radius.sql V20__recipe_embeddings.sql; do
+for f in V1__extensions_and_enums.sql V2__users_and_addresses.sql V3__branches_catalog_inventory.sql V4__wishlist_and_cart.sql V5__cart_uniqueness_constraints.sql V6__product_discounts.sql V7__daily_fresh_products.sql V8__product_sku_sequence.sql V9__orders_payments_and_promotions.sql V10__inventory_reservations_and_movements.sql V11__backfill_branch_inventory_products.sql V12__branch_inventory_expiry_lots.sql V13__order_handover_confirmation.sql V14__voucher_details_and_conditions.sql V15__notifications.sql V16__recipes.sql V17__reviews.sql V18__food_incompatibilities.sql V19__fixed_branch_delivery_radius.sql V20__recipe_embeddings.sql V21__customer_order_cancellation.sql V22__customer_shared_carts.sql V23__branch_stock_requests.sql; do
   docker exec -i urbanmart-db psql -U urbanmart_user -d urbanmart -v ON_ERROR_STOP=1 -1 < "$f" || break
 done
 ```
@@ -53,12 +53,21 @@ done
 **Trên Windows (PowerShell)** — `<` không dùng được như Linux, phải dùng `Get-Content`:
 ```powershell
 cd db\migrations
-$files = "V1__extensions_and_enums.sql","V2__users_and_addresses.sql","V3__branches_catalog_inventory.sql","V4__wishlist_and_cart.sql","V5__cart_uniqueness_constraints.sql","V6__product_discounts.sql","V7__daily_fresh_products.sql","V8__product_sku_sequence.sql","V9__orders_payments_and_promotions.sql","V10__inventory_reservations_and_movements.sql","V11__backfill_branch_inventory_products.sql","V12__branch_inventory_expiry_lots.sql","V13__order_handover_confirmation.sql","V14__voucher_details_and_conditions.sql","V15__notifications.sql","V16__recipes.sql","V17__reviews.sql","V18__food_incompatibilities.sql","V19__fixed_branch_delivery_radius.sql","V20__recipe_embeddings.sql"
+$files = "V1__extensions_and_enums.sql","V2__users_and_addresses.sql","V3__branches_catalog_inventory.sql","V4__wishlist_and_cart.sql","V5__cart_uniqueness_constraints.sql","V6__product_discounts.sql","V7__daily_fresh_products.sql","V8__product_sku_sequence.sql","V9__orders_payments_and_promotions.sql","V10__inventory_reservations_and_movements.sql","V11__backfill_branch_inventory_products.sql","V12__branch_inventory_expiry_lots.sql","V13__order_handover_confirmation.sql","V14__voucher_details_and_conditions.sql","V15__notifications.sql","V16__recipes.sql","V17__reviews.sql","V18__food_incompatibilities.sql","V19__fixed_branch_delivery_radius.sql","V20__recipe_embeddings.sql","V21__customer_order_cancellation.sql","V22__customer_shared_carts.sql","V23__branch_stock_requests.sql"
 foreach ($f in $files) {
     Get-Content -Raw $f | docker exec -i urbanmart-db psql -U urbanmart_user -d urbanmart -v ON_ERROR_STOP=1 -1
     if ($LASTEXITCODE -ne 0) { break }
 }
 ```
+
+Nếu database đã chạy đến V22 và chưa có các bảng `stock_requests`, `stock_request_items` và các cột `stock_request_item_id` trên `branch_inventory_lots`, `inventory_movements`, áp dụng V23 một lần. Nếu migration đã chạy dở hoặc một số đối tượng đã tồn tại, đối chiếu schema trước thay vì chạy lại toàn bộ file:
+
+```powershell
+Get-Content -Raw .\db\migrations\V23__branch_stock_requests.sql |
+  docker exec -i urbanmart-db psql -U urbanmart_user -d urbanmart -v ON_ERROR_STOP=1 -1
+```
+
+Sau đó khởi động lại ứng dụng. Không chạy lại V23 nếu migration đã được áp dụng.
 
 Nếu database đã chạy đến V18, chỉ áp dụng V19 để chuyển tất cả chi nhánh hiện có sang bán kính cố định 40 km:
 
@@ -329,6 +338,20 @@ curl http://localhost:8080/api/health
 | Giỏ hàng | `/api/cart` | ✅ Đã code |
 | Thông báo khách hàng | `/api/v1/notifications` | ✅ Phân trang, lọc, unread count, đọc/xóa và realtime |
 
+### Giỏ hàng dùng chung theo khách hàng
+
+Giỏ hàng không còn phụ thuộc một chi nhánh. `GET /api/cart` trả toàn bộ mặt hàng; mỗi mặt hàng có `branchId` riêng. Khi thêm hàng, request vẫn cần `branchId` để xác định chi nhánh kiểm tra tồn kho. Có thể cập nhật `branchId` trên `PATCH /api/cart/items/{itemId}` để chuyển mặt hàng sang chi nhánh khác; nếu giỏ đã có cùng sản phẩm ở chi nhánh đích, số lượng sẽ được gộp và kiểm tra lại tồn kho.
+
+```http
+GET    /api/cart
+POST   /api/cart/items                    # branchId, productId, quantity
+PATCH  /api/cart/items/{itemId}           # quantity; branchId tùy chọn
+DELETE /api/cart/items/{itemId}
+DELETE /api/cart                           # xóa toàn bộ giỏ hàng
+```
+
+Báo giá và tạo đơn vẫn nhận `branchId`, chỉ tính mặt hàng gắn với chi nhánh đó; các mặt hàng của chi nhánh khác được giữ lại sau khi đặt đơn. Migration V22 gộp các giỏ cũ của mỗi khách hàng và giữ nguyên chi nhánh cũ trên từng mặt hàng.
+
 ### API danh sách sản phẩm tuần 4
 
 Các API danh sách sản phẩm cần `branchId`; phân trang dùng `page` bắt đầu từ `0` và `size` từ `1` đến `100`. Các endpoint lấy sản phẩm trả `basePrice` (giá gốc), `displayPrice` (giá khách trả), thông tin giảm giá nếu đang có đợt hiệu lực và `dailyFresh` cho biết sản phẩm có thuộc nhóm hàng ngày không.
@@ -424,6 +447,10 @@ GET /api/branches/{branchId}/inventory/categories
 GET /api/branch/inventory/summary?branchId={branchId}
 GET /api/branch/inventory/categories?branchId={branchId}
 GET /api/branches/{branchId}/inventory/{productId}/lots
+POST /api/branches/{branchId}/inventory-requests
+GET /api/branches/{branchId}/inventory-requests?page=0&size=20
+GET /api/branches/{branchId}/inventory-requests/{requestId}
+DELETE /api/branches/{branchId}/inventory-requests/{requestId}
 POST /api/branches/{branchId}/inventory/lots
 PATCH /api/branches/{branchId}/inventory/lots/{lotId}
 PUT /api/branches/{branchId}/inventory
@@ -433,7 +460,54 @@ API `PUT` nhận `productId`, `stockQuantity` (số tồn mới, bắt buộc th
 
 Summary chi nhánh trả số SKU, tồn thực tế, tồn khả dụng, tồn đang giữ, số SKU sắp hết (theo `min_stock_level`), hết hàng và SKU có lô hết hạn trong vòng 7 ngày. Báo cáo danh mục tổng hợp các chỉ số tồn kho theo danh mục cấp 1 và cấp 2. Admin tra cứu tồn kho theo chi nhánh có lọc danh mục, từ khóa tên/SKU và phân trang.
 
-Các lô được nhập qua `POST /api/branches/{branchId}/inventory/lots` với `productId`, `quantity` và `expiryDate` (ISO `YYYY-MM-DD`, có thể bỏ trống với hàng không có hạn sử dụng); tồn tổng và lịch sử nhập kho được cập nhật đồng thời. API `GET .../{productId}/lots` trả các lô hiện có; `PATCH .../lots/{lotId}` gán/cập nhật ngày hết hạn của lô cũ chưa có ngày. Hàng xuất/giảm được trừ vào các lô theo hạn dùng gần nhất. Dữ liệu tồn cũ được migration V12 đưa vào lô không có ngày hết hạn; cần cập nhật hạn dùng của các lô này để chỉ số sắp hết hạn chính xác.
+Chi nhánh gửi yêu cầu bổ sung bằng `POST /api/branches/{branchId}/inventory-requests` với `reason` và `items` (mỗi dòng có `productId`, `quantity`). Chi nhánh chỉ xem/hủy yêu cầu của mình; chỉ yêu cầu `PENDING` mới được hủy. ADMIN theo dõi/phân trang/lọc trạng thái qua `GET /api/admin/inventory-requests`, xem chi tiết và duyệt hoặc từ chối tại:
+
+```http
+PATCH /api/admin/inventory-requests/{requestId}/approve
+PATCH /api/admin/inventory-requests/{requestId}/reject
+PATCH /api/admin/inventory-requests/{requestId}/close
+```
+
+Khi duyệt, ADMIN gửi `items` bao gồm `itemId` và `approvedQuantity` cho từng dòng (có thể duyệt một phần hoặc đặt số lượng một dòng về 0); tổng số lượng được duyệt phải lớn hơn 0 và không vượt yêu cầu. Từ chối yêu cầu cần `note`. Sau khi duyệt, chi nhánh nhận hàng qua luồng nhập lô hiện có `POST /api/branches/{branchId}/inventory/lots`, nhưng phải truyền thêm `stockRequestItemId` cùng `productId`, `quantity` và `expiryDate` (ISO `YYYY-MM-DD`, có thể bỏ trống). Hệ thống chỉ ghi tăng tồn/lô/lịch sử khi yêu cầu đã duyệt, sản phẩm khớp dòng yêu cầu và số nhận không vượt số còn được duyệt. Có thể nhận nhiều đợt; trạng thái yêu cầu là `PARTIALLY_RECEIVED` hoặc `COMPLETED`. Mỗi lô và movement nhập được liên kết với dòng yêu cầu. Migration V23 tạo các bảng yêu cầu và liên kết này. API `GET .../{productId}/lots` trả các lô hiện có; `PATCH .../lots/{lotId}` gán/cập nhật ngày hết hạn của lô cũ chưa có ngày. Hàng xuất/giảm được trừ vào các lô theo hạn dùng gần nhất. Dữ liệu tồn cũ được migration V12 đưa vào lô không có ngày hết hạn; cần cập nhật hạn dùng của các lô này để chỉ số sắp hết hạn chính xác.
+
+Vòng đời yêu cầu: `PENDING` → `APPROVED` → `PARTIALLY_RECEIVED` → `COMPLETED`; ADMIN có thể kết thúc phần còn thiếu bằng `CLOSED`. Yêu cầu chờ có thể bị `REJECTED` bởi ADMIN hoặc `CANCELLED` bởi chi nhánh.
+
+ADMIN có thể đóng yêu cầu đã duyệt nhưng nhận chưa đủ qua `PATCH /api/admin/inventory-requests/{requestId}/close` với `note` bắt buộc. Yêu cầu đã đóng không nhận thêm hàng; số lượng thực nhận đã ghi vẫn được giữ nguyên.
+
+Ví dụ gửi yêu cầu:
+
+```json
+{
+  "reason": "Bổ sung hàng bán chạy",
+  "items": [
+    { "productId": "UUID", "quantity": 20 }
+  ]
+}
+```
+
+Ví dụ ADMIN duyệt một phần:
+
+```json
+{
+  "note": "Duyệt theo nhu cầu tồn kho",
+  "items": [
+    { "itemId": "UUID", "approvedQuantity": 15 }
+  ]
+}
+```
+
+Ví dụ xác nhận nhận một lô:
+
+```json
+{
+  "productId": "UUID",
+  "stockRequestItemId": "UUID",
+  "quantity": 10,
+  "expiryDate": "2027-06-30"
+}
+```
+
+API nhập lô trước đây nay cần `stockRequestItemId`; việc nhập tồn không gắn với yêu cầu đã duyệt sẽ bị từ chối.
 
 Khi tạo sản phẩm hoặc chi nhánh, hệ thống tạo liên kết tồn kho với số lượng ban đầu bằng 0. Migration V11 bổ sung các liên kết còn thiếu cho dữ liệu hiện có; V12 tạo lô không có ngày hết hạn cho tồn kho cũ.
 

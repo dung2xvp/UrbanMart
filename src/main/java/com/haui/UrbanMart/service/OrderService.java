@@ -3,6 +3,7 @@ package com.haui.UrbanMart.service;
 import com.haui.UrbanMart.dto.request.CreateOrderRequest;
 import com.haui.UrbanMart.dto.request.CustomerOrderGroup;
 import com.haui.UrbanMart.dto.request.OrderQuoteRequest;
+import com.haui.UrbanMart.dto.request.CancelOrderRequest;
 import com.haui.UrbanMart.dto.response.OrderDetailResponse;
 import com.haui.UrbanMart.dto.response.OrderPricingResponse;
 import com.haui.UrbanMart.dto.response.OrderSummaryResponse;
@@ -39,6 +40,8 @@ public class OrderService {
     private final OrderRepository orderRepository;
     private final OrderItemRepository orderItemRepository;
     private final OrderPromotionRepository orderPromotionRepository;
+    private final OrderReviewRepository orderReviewRepository;
+    private final ProductReviewRepository productReviewRepository;
     private final BranchRepository branchRepository;
 
     private final ProductPricingService productPricingService;
@@ -82,8 +85,18 @@ public class OrderService {
                     pageable
             );
         };
+        Set<UUID> reviewedOrderIds = orders.getContent().isEmpty()
+                ? Set.of()
+                : orderReviewRepository.findReviewedOrderIds(
+                        orders.getContent().stream()
+                                .map(Order::getId)
+                                .collect(Collectors.toSet())
+                );
         return orders
-                .map(OrderSummaryResponse::from);
+                .map(order -> OrderSummaryResponse.from(
+                        order,
+                        reviewedOrderIds.contains(order.getId())
+                ));
     }
 
     @Transactional(readOnly = true)
@@ -106,9 +119,12 @@ public class OrderService {
             throw new BadRequestException("Chi nhánh không nhận đơn hàng");
         }
         double deliveryDistanceKm = resolveQuoteDeliveryDistance(customerId, branch, request);
-        Cart cart = cartRepository.findByUserIdAndBranchId(customerId, branch.getId())
+        Cart cart = cartRepository.findByUserId(customerId)
                 .orElseThrow(() -> new BadRequestException("Không tìm thấy giỏ hàng"));
-        List<CartItem> cartItems = cartItemRepository.findAllByCartId(cart.getId());
+        List<CartItem> cartItems = cartItemRepository.findAllByCartIdAndBranchId(
+                cart.getId(),
+                branch.getId()
+        );
         CartPricing cartPricing = calculateCartPricing(cartItems);
         BigDecimal subtotal = cartPricing.subtotal();
         PromotionService.PromotionDiscount promotionDiscount =
@@ -145,12 +161,15 @@ public class OrderService {
             throw new BadRequestException("Chi nhánh không nhận đơn hàng");
         }
 
-        Cart cart = cartRepository.findByUserIdAndBranchId(customerId, branch.getId())
+        Cart cart = cartRepository.findByUserId(customerId)
                 .orElse(null);
         if (cart == null) {
             return CartVoucherContext.empty();
         }
-        List<CartItem> cartItems = cartItemRepository.findAllByCartId(cart.getId());
+        List<CartItem> cartItems = cartItemRepository.findAllByCartIdAndBranchId(
+                cart.getId(),
+                branch.getId()
+        );
         if (cartItems.isEmpty()) {
             return CartVoucherContext.empty();
         }
@@ -205,6 +224,54 @@ public class OrderService {
     }
 
     @Transactional
+    public OrderDetailResponse cancelOrder(
+            UUID customerId,
+            UUID orderId,
+            CancelOrderRequest request
+    ) {
+        if (customerId == null || orderId == null || request == null
+                || request.reason() == null || request.reason().trim().isEmpty()) {
+            throw new BadRequestException("Thông tin hủy đơn hàng không hợp lệ");
+        }
+
+        Order order = orderRepository.findByIdAndCustomer_Id(orderId, customerId)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy đơn hàng"));
+
+        if (orderRepository.cancelByCustomerBeforeDispatch(
+                orderId,
+                customerId,
+                "CUSTOMER",
+                request.reason().trim()
+        ) == 0) {
+            throw new ConflictException(
+                    "Không thể hủy đơn hàng vì chi nhánh đã xác nhận hoặc đơn không thuộc tài khoản của bạn"
+            );
+        }
+        orderRepository.markPaymentRefundRequired(orderId);
+
+        for (OrderItem item : orderItemRepository
+                .findAllByOrder_IdOrderByProduct_IdAsc(orderId)) {
+            inventoryService.release(
+                    order.getBranch().getId(),
+                    item.getProduct().getId(),
+                    item.getQuantity(),
+                    orderId,
+                    customerId
+            );
+        }
+        promotionService.releaseForCancelledOrder(orderId);
+
+        Order cancelledOrder = orderRepository.findByIdAndCustomer_Id(orderId, customerId)
+                .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy đơn hàng"));
+        notificationService.createOrderNotification(
+                cancelledOrder,
+                "Đơn hàng đã bị hủy",
+                "Bạn đã hủy đơn hàng " + cancelledOrder.getOrderCode() + "."
+        );
+        return getCustomerOrder(customerId, orderId);
+    }
+
+    @Transactional
     public OrderDetailResponse createOrder(UUID customerId, CreateOrderRequest request) {
         if (customerId == null || request == null) {
             throw new BadRequestException("Thông tin tạo đơn không hợp lệ");
@@ -254,10 +321,13 @@ public class OrderService {
         }
 
         Cart cart = cartRepository
-                .findForUpdateByUserIdAndBranchId(customerId, branch.getId())
+                .findForUpdateByUserId(customerId)
                 .orElseThrow(() -> new BadRequestException("Không tìm thấy giỏ hàng"));
 
-        List<CartItem> cartItems = cartItemRepository.findAllByCartId(cart.getId());
+        List<CartItem> cartItems = cartItemRepository.findAllByCartIdAndBranchId(
+                cart.getId(),
+                branch.getId()
+        );
 
         if (cartItems.isEmpty()) {
             throw new BadRequestException("Giỏ hàng đang trống");
@@ -412,7 +482,7 @@ public class OrderService {
             );
         }
 
-        cartItemRepository.deleteAllByCartId(cart.getId());
+        cartItemRepository.deleteAllByCartIdAndBranchId(cart.getId(), branch.getId());
 
         notificationService.createOrderNotification(
                 order,
@@ -716,6 +786,16 @@ public class OrderService {
                 .findFirstByOrder_IdOrderByCreatedAtAsc(order.getId())
                 .map(redemption -> redemption.getPromotion().getCode())
                 .orElse(null);
-        return OrderDetailResponse.from(order, items, promotionCode);
+        boolean orderReviewed = orderReviewRepository
+                .existsByOrder_Id(order.getId());
+        Set<UUID> reviewedProductIds =
+                productReviewRepository.findReviewedProductIdsByOrder(order.getId());
+        return OrderDetailResponse.from(
+                order,
+                items,
+                promotionCode,
+                orderReviewed,
+                reviewedProductIds
+        );
     }
 }

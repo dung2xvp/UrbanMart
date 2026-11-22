@@ -23,10 +23,6 @@ public class Cart {
     @JoinColumn(name = "user_id", nullable = false)
     private User user;
 
-    @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "branch_id", nullable = false)
-    private Branch branch;
-
     @Column(name = "created_at", nullable = false, updatable = false, insertable = false)
     @Generated(event = EventType.INSERT)
     private OffsetDateTime createdAt;

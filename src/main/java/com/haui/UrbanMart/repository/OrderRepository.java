@@ -214,6 +214,45 @@ public interface OrderRepository extends JpaRepository<Order, UUID> {
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query(value = """
         UPDATE orders
+        SET status = 'CANCELLED',
+            cancelled_by = CAST(:actor AS order_actor),
+            cancel_reason = :reason,
+            cancelled_at = now(),
+            payment_status = CASE
+                WHEN payment_method = 'VNPAY' AND payment_status = 'PAID'
+                    THEN 'REFUND_PENDING'::payment_status
+                ELSE payment_status
+            END,
+            refund_required = CASE
+                WHEN payment_method = 'VNPAY' AND payment_status = 'PAID'
+                    THEN true
+                ELSE refund_required
+            END,
+            updated_at = now()
+        WHERE id = :orderId
+          AND customer_id = :customerId
+          AND status = 'PENDING'
+        """, nativeQuery = true)
+    int cancelByCustomerBeforeDispatch(
+        @Param("orderId") UUID orderId,
+        @Param("customerId") UUID customerId,
+        @Param("actor") String actor,
+        @Param("reason") String reason
+    );
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query(value = """
+        UPDATE payments
+        SET refund_required = true,
+            updated_at = now()
+        WHERE order_id = :orderId
+          AND status = 'SUCCEEDED'
+        """, nativeQuery = true)
+    int markPaymentRefundRequired(@Param("orderId") UUID orderId);
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query(value = """
+        UPDATE orders
         SET status = 'DELIVERY_FAILED',
             delivery_failed_reason = :reason,
             updated_at = now()

@@ -6,6 +6,7 @@ import com.haui.UrbanMart.dto.request.ReviewType;
 import com.haui.UrbanMart.dto.response.AdminReviewResponse;
 import com.haui.UrbanMart.dto.response.ApiResponse;
 import com.haui.UrbanMart.dto.response.BranchReviewPageResponse;
+import com.haui.UrbanMart.dto.response.OrderReviewStatusResponse;
 import com.haui.UrbanMart.dto.response.PageResponse;
 import com.haui.UrbanMart.dto.response.ProductReviewPageResponse;
 import com.haui.UrbanMart.dto.response.ReviewCreatedResponse;
@@ -37,6 +38,19 @@ import java.util.UUID;
 public class ReviewController {
 
     private final ReviewService reviewService;
+
+    @PreAuthorize("hasRole('CUSTOMER')")
+    @SecurityRequirement(name = "bearerAuth")
+    @GetMapping("/api/v1/customer/orders/{orderId}/review-status")
+    public ApiResponse<OrderReviewStatusResponse> getOrderReviewStatus(
+            @AuthenticationPrincipal CustomUserDetails currentUser,
+            @PathVariable UUID orderId
+    ) {
+        return ApiResponse.success(
+                "Lấy trạng thái đánh giá đơn hàng thành công",
+                reviewService.getReviewStatus(currentUser.getId(), orderId)
+        );
+    }
 
     @PreAuthorize("hasRole('CUSTOMER')")
     @SecurityRequirement(name = "bearerAuth")

@@ -15,6 +15,9 @@ public record BranchInventoryLotRequest(
         @Positive(message = "Số lượng nhập phải lớn hơn 0")
         Integer quantity,
 
+        @NotNull(message = "Dòng yêu cầu đã được duyệt không được để trống")
+        UUID stockRequestItemId,
+
         @FutureOrPresent(message = "Ngày hết hạn không được ở quá khứ")
         LocalDate expiryDate
 ) {

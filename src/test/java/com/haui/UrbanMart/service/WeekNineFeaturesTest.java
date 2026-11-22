@@ -26,6 +26,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyCollection;
@@ -64,6 +65,90 @@ class WeekNineFeaturesTest {
         assertTrue(response.hasConflict());
         assertEquals(1, response.warnings().size());
         assertEquals(2, response.warnings().getFirst().conflictingProducts().size());
+    }
+
+    @Test
+    void returnsAccurateReviewStatusForCompletedOrder() {
+        UUID customerId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+        UUID productId = UUID.randomUUID();
+
+        Order order = new Order();
+        order.setId(orderId);
+        order.setStatus(OrderStatus.COMPLETED);
+
+        Product product = new Product();
+        product.setId(productId);
+        com.haui.UrbanMart.entity.OrderItem item =
+                new com.haui.UrbanMart.entity.OrderItem();
+        item.setProduct(product);
+
+        OrderRepository orders = mock(OrderRepository.class);
+        OrderReviewRepository orderReviews = mock(OrderReviewRepository.class);
+        ProductReviewRepository productReviews = mock(ProductReviewRepository.class);
+        OrderItemRepository orderItems = mock(OrderItemRepository.class);
+        when(orders.findByIdAndCustomer_Id(orderId, customerId))
+                .thenReturn(Optional.of(order));
+        when(orderReviews.existsByOrder_Id(orderId)).thenReturn(false);
+        when(productReviews.findReviewedProductIdsByOrder(orderId))
+                .thenReturn(Set.of(productId));
+        when(orderItems.findAllByOrder_IdOrderByProduct_IdAsc(orderId))
+                .thenReturn(List.of(item));
+
+        ReviewService service = new ReviewService(
+                orders,
+                orderReviews,
+                productReviews,
+                mock(ProductRepository.class),
+                orderItems,
+                mock(BranchRepository.class),
+                mock(ReviewSearchRepository.class)
+        );
+
+        var status = service.getReviewStatus(customerId, orderId);
+
+        assertTrue(status.canReviewOrder());
+        assertFalse(status.orderReviewed());
+        assertTrue(status.allItemsReviewed());
+        assertTrue(status.items().getFirst().reviewed());
+        assertFalse(status.items().getFirst().canReview());
+    }
+
+    @Test
+    void returnsNoReviewEligibilityBeforeOrderIsCompleted() {
+        UUID customerId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+        Order order = new Order();
+        order.setId(orderId);
+        order.setStatus(OrderStatus.PROCESSING);
+
+        OrderRepository orders = mock(OrderRepository.class);
+        when(orders.findByIdAndCustomer_Id(orderId, customerId))
+                .thenReturn(Optional.of(order));
+        OrderReviewRepository orderReviews = mock(OrderReviewRepository.class);
+        ProductReviewRepository productReviews = mock(ProductReviewRepository.class);
+        when(orderReviews.existsByOrder_Id(orderId)).thenReturn(false);
+        when(productReviews.findReviewedProductIdsByOrder(orderId))
+                .thenReturn(Set.of());
+
+        OrderItemRepository orderItems = mock(OrderItemRepository.class);
+        when(orderItems.findAllByOrder_IdOrderByProduct_IdAsc(orderId))
+                .thenReturn(List.of());
+        ReviewService service = new ReviewService(
+                orders,
+                orderReviews,
+                productReviews,
+                mock(ProductRepository.class),
+                orderItems,
+                mock(BranchRepository.class),
+                mock(ReviewSearchRepository.class)
+        );
+
+        var status = service.getReviewStatus(customerId, orderId);
+
+        assertFalse(status.canReviewOrder());
+        assertFalse(status.allItemsReviewed());
+        assertTrue(status.items().isEmpty());
     }
 
     @Test

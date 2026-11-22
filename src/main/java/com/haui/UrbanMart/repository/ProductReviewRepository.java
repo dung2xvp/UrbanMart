@@ -9,11 +9,19 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 public interface ProductReviewRepository extends JpaRepository<ProductReview, UUID> {
 
     boolean existsByOrder_IdAndProduct_Id(UUID orderId, UUID productId);
+
+    @Query("""
+            SELECT review.product.id
+            FROM ProductReview review
+            WHERE review.order.id = :orderId
+            """)
+    Set<UUID> findReviewedProductIdsByOrder(@Param("orderId") UUID orderId);
 
     @EntityGraph(attributePaths = {"customer", "branch"})
     @Query("""

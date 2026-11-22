@@ -11,7 +11,6 @@ import java.util.UUID;
 @AllArgsConstructor
 public class CartResponse {
     private UUID cartId;
-    private UUID branchId;
     private List<CartItemResponse> items;
     private int totalQuantity;
     private BigDecimal totalAmount;

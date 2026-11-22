@@ -22,6 +22,8 @@ import com.haui.UrbanMart.entity.InventoryMovement;
 import com.haui.UrbanMart.entity.InventoryMovementType;
 import com.haui.UrbanMart.entity.Product;
 import com.haui.UrbanMart.entity.ProductStatus;
+import com.haui.UrbanMart.entity.StockRequestItem;
+import com.haui.UrbanMart.entity.StockRequestStatus;
 import com.haui.UrbanMart.exception.BadRequestException;
 import com.haui.UrbanMart.exception.ConflictException;
 import com.haui.UrbanMart.exception.ResourceNotFoundException;
@@ -190,12 +192,35 @@ public class BranchInventoryService {
     }
 
     @Transactional
-    public BranchInventoryLotResponse receiveOwnLot(
+    public BranchInventoryLotResponse receiveOwnLotForRequest(
             UUID branchId,
             UUID accountId,
-            BranchInventoryLotRequest request
+            BranchInventoryLotRequest request,
+            StockRequestItem stockRequestItem
     ) {
         Branch branch = findBranchForAccount(branchId, accountId);
+        if (!stockRequestItem.getStockRequest().getBranch().getId().equals(branch.getId())) {
+            throw new AccessDeniedException("Yêu cầu nhập hàng không thuộc chi nhánh này");
+        }
+        if (!stockRequestItem.getProduct().getId().equals(request.productId())) {
+            throw new BadRequestException(
+                    "Sản phẩm nhập không khớp với dòng yêu cầu đã duyệt"
+            );
+        }
+        if (stockRequestItem.getStockRequest().getStatus() != StockRequestStatus.APPROVED
+                && stockRequestItem.getStockRequest().getStatus()
+                        != StockRequestStatus.PARTIALLY_RECEIVED) {
+            throw new ConflictException(
+                    "Chỉ yêu cầu đã được duyệt mới có thể ghi nhận nhận hàng"
+            );
+        }
+        if (request.quantity()
+                > stockRequestItem.getApprovedQuantity()
+                        - stockRequestItem.getReceivedQuantity()) {
+            throw new BadRequestException(
+                    "Số lượng nhận vượt quá số lượng còn được duyệt"
+            );
+        }
         Product product = productRepository.findById(request.productId())
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy sản phẩm"));
         if (branch.getStatus() != BranchStatus.ACTIVE
@@ -224,11 +249,13 @@ public class BranchInventoryService {
         inventory = branchInventoryRepository.save(inventory);
         BranchInventoryLot lot =
                 inventoryLotService.receive(inventory, request.quantity(), request.expiryDate());
+        lot.setStockRequestItem(stockRequestItem);
 
         InventoryMovement movement = new InventoryMovement();
         movement.setBranch(branch);
         movement.setProduct(product);
         movement.setPerformedBy(branch.getAccount());
+        movement.setStockRequestItem(stockRequestItem);
         movement.setMovementType(InventoryMovementType.RECEIVED);
         movement.setOnHandDelta(request.quantity());
         movement.setReservedDelta(0);

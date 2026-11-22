@@ -21,9 +21,17 @@ public record OrderSummaryResponse(
         PaymentStatus paymentStatus,
         BigDecimal totalAmount,
         OffsetDateTime createdAt,
-        OffsetDateTime deliveredAt
+        OffsetDateTime deliveredAt,
+        boolean orderReviewed,
+        boolean canReviewOrder
 ) {
     public static OrderSummaryResponse from(Order order) {
+        return from(order, false);
+    }
+
+    public static OrderSummaryResponse from(Order order, boolean orderReviewed) {
+        boolean canReviewOrder = order.getStatus() == OrderStatus.COMPLETED
+                && !orderReviewed;
         return new OrderSummaryResponse(
                 order.getId(),
                 order.getOrderCode(),
@@ -35,7 +43,9 @@ public record OrderSummaryResponse(
                 order.getPaymentStatus(),
                 order.getTotalAmount(),
                 order.getCreatedAt(),
-                order.getDeliveredAt()
+                order.getDeliveredAt(),
+                orderReviewed,
+                canReviewOrder
         );
     }
 }

@@ -3,6 +3,7 @@ package com.haui.UrbanMart.controller;
 import com.haui.UrbanMart.dto.request.CreateOrderRequest;
 import com.haui.UrbanMart.dto.request.CustomerOrderGroup;
 import com.haui.UrbanMart.dto.request.OrderQuoteRequest;
+import com.haui.UrbanMart.dto.request.CancelOrderRequest;
 import com.haui.UrbanMart.dto.response.ApiResponse;
 import com.haui.UrbanMart.dto.response.OrderDetailResponse;
 import com.haui.UrbanMart.dto.response.OrderPricingResponse;
@@ -80,6 +81,19 @@ public class OrderController {
         return ApiResponse.success(
                 "Xác nhận đã nhận hàng thành công",
                 orderService.confirmOrderReceived(currentUser.getId(), orderId)
+        );
+    }
+
+    @PatchMapping("/{orderId}/cancel")
+    @PreAuthorize("hasRole('CUSTOMER')")
+    public ApiResponse<OrderDetailResponse> cancelOrder(
+            @AuthenticationPrincipal CustomUserDetails currentUser,
+            @PathVariable UUID orderId,
+            @Valid @RequestBody CancelOrderRequest request
+    ) {
+        return ApiResponse.success(
+                "Đã hủy đơn hàng thành công",
+                orderService.cancelOrder(currentUser.getId(), orderId, request)
         );
     }
 

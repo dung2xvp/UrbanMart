@@ -8,6 +8,7 @@ import com.haui.UrbanMart.dto.response.ApiResponse;
 import com.haui.UrbanMart.dto.response.BranchInventoryByCategoryResponse;
 import com.haui.UrbanMart.dto.response.BranchInventoryCategoryReportResponse;
 import com.haui.UrbanMart.dto.response.BranchInventoryLotResponse;
+import com.haui.UrbanMart.dto.response.BranchInventoryProductResponse;
 import com.haui.UrbanMart.dto.response.BranchInventoryReportResponse;
 import com.haui.UrbanMart.dto.response.BranchInventoryResponse;
 import com.haui.UrbanMart.dto.response.PageResponse;
@@ -46,6 +47,33 @@ public class BranchInventoryController {
 
     private final BranchInventoryService branchInventoryService;
     private final StockRequestService stockRequestService;
+
+    @GetMapping("/{branchId}/inventory/search")
+    public ApiResponse<PageResponse<BranchInventoryProductResponse>> searchOwnInventory(
+            @PathVariable UUID branchId,
+            @AuthenticationPrincipal CustomUserDetails currentUser,
+            @RequestParam String keyword,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size
+    ) {
+        if (keyword.isBlank()) {
+            throw new BadRequestException("Từ khóa tìm kiếm không được để trống");
+        }
+        if (page < 0 || size < 1 || size > 100) {
+            throw new BadRequestException(
+                    "Số trang phải từ 0 trở lên và kích thước trang phải từ 1 đến 100"
+            );
+        }
+        return ApiResponse.success(
+                "Tìm kiếm sản phẩm thành công",
+                PageResponse.from(branchInventoryService.searchOwnInventory(
+                        branchId,
+                        currentUser.getId(),
+                        keyword,
+                        PageRequest.of(page, size)
+                ))
+        );
+    }
 
     @GetMapping("/{branchId}/inventory/summary")
     public ApiResponse<BranchInventoryReportResponse> getOwnInventorySummary(

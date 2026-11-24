@@ -160,6 +160,26 @@ public class BranchInventoryService {
             Pageable pageable
     ) {
         findBranch(branchId);
+        return searchInventory(branchId, categoryId, keyword, pageable);
+    }
+
+    @Transactional(readOnly = true)
+    public Page<BranchInventoryProductResponse> searchOwnInventory(
+            UUID branchId,
+            UUID accountId,
+            String keyword,
+            Pageable pageable
+    ) {
+        findBranchForAccount(branchId, accountId);
+        return searchInventory(branchId, null, keyword, pageable);
+    }
+
+    private Page<BranchInventoryProductResponse> searchInventory(
+            UUID branchId,
+            UUID categoryId,
+            String keyword,
+            Pageable pageable
+    ) {
         if (categoryId != null && !categoryRepository.existsById(categoryId)) {
             throw new ResourceNotFoundException("Không tìm thấy danh mục");
         }

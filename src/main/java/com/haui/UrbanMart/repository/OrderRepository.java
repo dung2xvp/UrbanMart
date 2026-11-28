@@ -10,6 +10,8 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.math.BigDecimal;
+import java.time.OffsetDateTime;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -55,6 +57,54 @@ public interface OrderRepository extends JpaRepository<Order, UUID> {
             OrderStatus status,
             Pageable pageable
     );
+
+    @Query("""
+            SELECT COALESCE(SUM(o.totalAmount), 0.00)
+            FROM Order o
+            WHERE o.branch.id = :branchId
+              AND o.status = :status
+              AND o.completedAt >= :start
+              AND o.completedAt < :end
+            """)
+    BigDecimal sumCompletedRevenue(
+            @Param("branchId") UUID branchId,
+            @Param("status") OrderStatus status,
+            @Param("start") OffsetDateTime start,
+            @Param("end") OffsetDateTime end
+    );
+
+    long countByBranch_IdAndCreatedAtGreaterThanEqualAndCreatedAtLessThan(
+            UUID branchId,
+            OffsetDateTime start,
+            OffsetDateTime end
+    );
+
+    @Query("""
+            SELECT COUNT(o) AS totalOrders,
+                   SUM(CASE WHEN o.status = :completedStatus
+                       THEN 1 ELSE 0 END) AS completedOrders,
+                   SUM(CASE WHEN o.status = :cancelledStatus
+                       THEN 1 ELSE 0 END) AS cancelledOrders
+            FROM Order o
+            WHERE o.branch.id = :branchId
+              AND o.createdAt >= :start
+              AND o.createdAt < :end
+            """)
+    DailyOrderStatistics getDailyOrderStatistics(
+            @Param("branchId") UUID branchId,
+            @Param("completedStatus") OrderStatus completedStatus,
+            @Param("cancelledStatus") OrderStatus cancelledStatus,
+            @Param("start") OffsetDateTime start,
+            @Param("end") OffsetDateTime end
+    );
+
+    interface DailyOrderStatistics {
+        Long getTotalOrders();
+
+        Long getCompletedOrders();
+
+        Long getCancelledOrders();
+    }
 
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query(value = """

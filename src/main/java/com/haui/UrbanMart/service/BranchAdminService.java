@@ -85,6 +85,13 @@ public class BranchAdminService {
         branch.setStatus(BranchStatus.CLOSED_TEMP);
     }
 
+    @Transactional
+    public BranchAdminResponse restoreBranch(UUID id) {
+        Branch branch = findBranch(id);
+        branch.setStatus(BranchStatus.ACTIVE);
+        return BranchAdminResponse.from(branchRepository.save(branch));
+    }
+
     private Branch findBranch(UUID id) {
         return branchRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy chi nhánh"));
@@ -99,6 +106,9 @@ public class BranchAdminService {
                 ? null
                 : request.phone().trim());
         branch.setDeliveryRadiusKm(DEFAULT_DELIVERY_RADIUS_KM);
+        if (request.targetRevenue() != null) {
+            branch.setTargetRevenue(request.targetRevenue());
+        }
         branch.setWarehouse(Boolean.TRUE.equals(request.isWarehouse()));
         branch.setOpeningHours(request.openingHours());
         if (request.status() != null) {

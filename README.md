@@ -45,7 +45,7 @@ Các migration trong dự án được chạy thủ công bằng `psql`, không 
 **Trên macOS/Linux:**
 ```bash
 cd db/migrations
-for f in V1__extensions_and_enums.sql V2__users_and_addresses.sql V3__branches_catalog_inventory.sql V4__wishlist_and_cart.sql V5__cart_uniqueness_constraints.sql V6__product_discounts.sql V7__daily_fresh_products.sql V8__product_sku_sequence.sql V9__orders_payments_and_promotions.sql V10__inventory_reservations_and_movements.sql V11__backfill_branch_inventory_products.sql V12__branch_inventory_expiry_lots.sql V13__order_handover_confirmation.sql V14__voucher_details_and_conditions.sql V15__notifications.sql V16__recipes.sql V17__reviews.sql V18__food_incompatibilities.sql V19__fixed_branch_delivery_radius.sql V20__recipe_embeddings.sql V21__customer_order_cancellation.sql V22__customer_shared_carts.sql V23__branch_stock_requests.sql; do
+for f in V1__extensions_and_enums.sql V2__users_and_addresses.sql V3__branches_catalog_inventory.sql V4__wishlist_and_cart.sql V5__cart_uniqueness_constraints.sql V6__product_discounts.sql V7__daily_fresh_products.sql V8__product_sku_sequence.sql V9__orders_payments_and_promotions.sql V10__inventory_reservations_and_movements.sql V11__backfill_branch_inventory_products.sql V12__branch_inventory_expiry_lots.sql V13__order_handover_confirmation.sql V14__voucher_details_and_conditions.sql V15__notifications.sql V16__recipes.sql V17__reviews.sql V18__food_incompatibilities.sql V19__fixed_branch_delivery_radius.sql V20__recipe_embeddings.sql V21__customer_order_cancellation.sql V22__customer_shared_carts.sql V23__branch_stock_requests.sql V24__branch_revenue_target.sql; do
   docker exec -i urbanmart-db psql -U urbanmart_user -d urbanmart -v ON_ERROR_STOP=1 -1 < "$f" || break
 done
 ```
@@ -53,11 +53,18 @@ done
 **Trên Windows (PowerShell)** — `<` không dùng được như Linux, phải dùng `Get-Content`:
 ```powershell
 cd db\migrations
-$files = "V1__extensions_and_enums.sql","V2__users_and_addresses.sql","V3__branches_catalog_inventory.sql","V4__wishlist_and_cart.sql","V5__cart_uniqueness_constraints.sql","V6__product_discounts.sql","V7__daily_fresh_products.sql","V8__product_sku_sequence.sql","V9__orders_payments_and_promotions.sql","V10__inventory_reservations_and_movements.sql","V11__backfill_branch_inventory_products.sql","V12__branch_inventory_expiry_lots.sql","V13__order_handover_confirmation.sql","V14__voucher_details_and_conditions.sql","V15__notifications.sql","V16__recipes.sql","V17__reviews.sql","V18__food_incompatibilities.sql","V19__fixed_branch_delivery_radius.sql","V20__recipe_embeddings.sql","V21__customer_order_cancellation.sql","V22__customer_shared_carts.sql","V23__branch_stock_requests.sql"
+$files = "V1__extensions_and_enums.sql","V2__users_and_addresses.sql","V3__branches_catalog_inventory.sql","V4__wishlist_and_cart.sql","V5__cart_uniqueness_constraints.sql","V6__product_discounts.sql","V7__daily_fresh_products.sql","V8__product_sku_sequence.sql","V9__orders_payments_and_promotions.sql","V10__inventory_reservations_and_movements.sql","V11__backfill_branch_inventory_products.sql","V12__branch_inventory_expiry_lots.sql","V13__order_handover_confirmation.sql","V14__voucher_details_and_conditions.sql","V15__notifications.sql","V16__recipes.sql","V17__reviews.sql","V18__food_incompatibilities.sql","V19__fixed_branch_delivery_radius.sql","V20__recipe_embeddings.sql","V21__customer_order_cancellation.sql","V22__customer_shared_carts.sql","V23__branch_stock_requests.sql","V24__branch_revenue_target.sql"
 foreach ($f in $files) {
     Get-Content -Raw $f | docker exec -i urbanmart-db psql -U urbanmart_user -d urbanmart -v ON_ERROR_STOP=1 -1
     if ($LASTEXITCODE -ne 0) { break }
 }
+```
+
+Nếu database đã chạy đến V23, áp dụng V24 một lần để bổ sung mục tiêu doanh thu cho chi nhánh:
+
+```powershell
+Get-Content -Raw .\db\migrations\V24__branch_revenue_target.sql |
+  docker exec -i urbanmart-db psql -U urbanmart_user -d urbanmart -v ON_ERROR_STOP=1 -1
 ```
 
 Nếu database đã chạy đến V22 và chưa có các bảng `stock_requests`, `stock_request_items` và các cột `stock_request_item_id` trên `branch_inventory_lots`, `inventory_movements`, áp dụng V23 một lần. Nếu migration đã chạy dở hoặc một số đối tượng đã tồn tại, đối chiếu schema trước thay vì chạy lại toàn bộ file:
@@ -321,6 +328,7 @@ curl http://localhost:8080/api/health
 | Sửa thông tin cá nhân | `/api/users/me` | ✅ Đã code |
 | CRUD địa chỉ | `/api/addresses` | ✅ Đã code |
 | Chi nhánh gần khách | `/api/branches/nearby` | ✅ Đã code |
+| Quản lý chi nhánh (admin) | `/api/admin/branches`, `PUT /api/admin/branches/{branchId}/restore` | ✅ Khôi phục chi nhánh đã đóng sang trạng thái `ACTIVE` |
 | Danh mục và thương hiệu | `/api/categories`, `/api/brands` | ✅ Đã code |
 | Sản phẩm theo chi nhánh | `/api/products`, `/api/products/{productId}` | ✅ Có phân trang, tìm kiếm, lọc và sắp xếp |
 | Gợi ý tìm kiếm sản phẩm | `/api/products/search-suggestions` | ✅ Tìm theo tên hoặc SKU, trả tối đa 3 sản phẩm mặc định |
@@ -334,9 +342,16 @@ curl http://localhost:8080/api/health
 | Quản lý voucher (admin) | `/api/admin/vouchers` | ✅ Tạo, cập nhật, vô hiệu hóa và lọc |
 | CRUD đợt giảm giá (admin) | `/api/admin/product-discounts` | ✅ Chỉ role `ADMIN` |
 | Sản phẩm bán chạy theo chi nhánh | `/api/products/best-selling?branchId={branchId}&limit=10` | ✅ Xếp theo số lượng trong đơn đã hoàn tất |
+| Dashboard chi nhánh | `/api/v1/branch/dashboard/revenue-today`, `/hourly-revenue`, `/orders-today`, `/top-selling-products` | ✅ Role `BRANCH`; tự lấy chi nhánh từ token, `branchId` nếu truyền phải thuộc tài khoản |
 | Yêu thích sản phẩm | `/api/wishlists` | ✅ Đã code |
 | Giỏ hàng | `/api/cart` | ✅ Đã code |
 | Thông báo khách hàng | `/api/v1/notifications` | ✅ Phân trang, lọc, unread count, đọc/xóa và realtime |
+
+### Dashboard chi nhánh
+
+Các API dashboard trả dữ liệu theo giờ Việt Nam. Doanh thu tính từ đơn `COMPLETED`; doanh thu giờ được nhóm theo giờ tròn và trả đủ 24 khung giờ. `hourly-revenue` nhận `date` dạng `YYYY-MM-DD`; `top-selling-products` nhận `limit=5|10` và `period=TODAY|WEEK|MONTH`. Mục tiêu doanh thu (`targetRevenue`) cấu hình qua tạo/cập nhật chi nhánh quản trị; giá trị mặc định là `0`.
+
+Model đơn hàng hiện chưa lưu kênh tạo đơn, vì vậy `orders-today` tạm tính tất cả đơn là Online (`onlineOrders=totalOrders`, `posOrders=0`).
 
 ### Giỏ hàng dùng chung theo khách hàng
 

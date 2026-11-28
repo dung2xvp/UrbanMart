@@ -37,6 +37,10 @@ public record BranchWriteRequest(
         @Digits(integer = 2, fraction = 2, message = "Bán kính phục vụ cố định là 40 km")
         BigDecimal deliveryRadiusKm,
 
+        @DecimalMin(value = "0.00", message = "Mục tiêu doanh thu không được âm")
+        @Digits(integer = 10, fraction = 2, message = "Mục tiêu doanh thu tối đa 10 chữ số nguyên")
+        BigDecimal targetRevenue,
+
         Boolean isWarehouse,
         Map<String, String> openingHours,
         BranchStatus status

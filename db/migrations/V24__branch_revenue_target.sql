@@ -1,0 +1,2 @@
+ALTER TABLE branches
+    ADD COLUMN target_revenue NUMERIC(12, 2) NOT NULL DEFAULT 0;

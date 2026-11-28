@@ -80,4 +80,12 @@ public class AdminBranchController {
         branchAdminService.closeBranch(branchId);
         return ApiResponse.success("Đã đóng chi nhánh, dữ liệu tồn kho được giữ lại", null);
     }
+
+    @PutMapping("/{branchId}/restore")
+    public ApiResponse<BranchAdminResponse> restoreBranch(@PathVariable UUID branchId) {
+        return ApiResponse.success(
+                "Khôi phục chi nhánh sang trạng thái hoạt động thành công",
+                branchAdminService.restoreBranch(branchId)
+        );
+    }
 }

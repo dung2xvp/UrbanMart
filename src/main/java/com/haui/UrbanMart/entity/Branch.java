@@ -44,6 +44,9 @@ public class Branch {
     @Column(name = "delivery_radius_km", precision = 5, scale = 2)
     private BigDecimal deliveryRadiusKm = BigDecimal.valueOf(40);
 
+    @Column(name = "target_revenue", nullable = false, precision = 12, scale = 2)
+    private BigDecimal targetRevenue = BigDecimal.ZERO;
+
     @Column(name = "is_warehouse", nullable = false)
     private boolean isWarehouse = false;
 

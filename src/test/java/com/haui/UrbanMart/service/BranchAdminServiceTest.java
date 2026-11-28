@@ -75,6 +75,28 @@ class BranchAdminServiceTest {
         );
     }
 
+    @Test
+    void restoresClosedBranchToActive() {
+        UUID branchId = UUID.randomUUID();
+        Branch branch = new Branch();
+        branch.setStatus(BranchStatus.CLOSED_TEMP);
+
+        BranchRepository branchRepository = mock(BranchRepository.class);
+        when(branchRepository.findById(branchId)).thenReturn(Optional.of(branch));
+        when(branchRepository.save(branch)).thenReturn(branch);
+
+        BranchAdminService service = new BranchAdminService(
+                branchRepository,
+                mock(BranchInventoryRepository.class),
+                mock(OrderRepository.class)
+        );
+
+        service.restoreBranch(branchId);
+
+        assertEquals(BranchStatus.ACTIVE, branch.getStatus());
+        verify(branchRepository).save(branch);
+    }
+
     private Set<OrderStatus> ordersRequiringAction() {
         return Set.of(
                 OrderStatus.PENDING,

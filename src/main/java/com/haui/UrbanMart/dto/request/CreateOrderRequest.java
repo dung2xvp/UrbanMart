@@ -1,6 +1,7 @@
 package com.haui.UrbanMart.dto.request;
 
 import com.haui.UrbanMart.entity.DeliveryType;
+import com.haui.UrbanMart.entity.PaymentMethod;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.NotBlank;
@@ -16,6 +17,8 @@ import java.util.UUID;
 @Getter
 @Setter
 public class CreateOrderRequest {
+
+    private PaymentMethod paymentMethod;
 
     @NotNull
     private UUID clientRequestId;

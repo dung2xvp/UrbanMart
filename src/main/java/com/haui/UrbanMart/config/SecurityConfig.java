@@ -60,6 +60,8 @@ public class SecurityConfig {
                                 "/api/v1/customer/products/*/incompatibilities"
                         ).permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/vouchers/**").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/vnpay/return").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/vnpay/ipn").permitAll()
                         .requestMatchers("/api/admin/**").hasRole("ADMIN")
                         .requestMatchers(
                                 "/swagger-ui.html",

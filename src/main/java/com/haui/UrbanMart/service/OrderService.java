@@ -383,7 +383,11 @@ public class OrderService {
         order.setClientRequestId(request.getClientRequestId());
         order.setPayloadFingerprint(fingerprint);
         order.setDeliveryType(request.getDeliveryType());
-        order.setPaymentMethod(PaymentMethod.COD);
+        order.setPaymentMethod(
+                request.getPaymentMethod() == null
+                        ? PaymentMethod.COD
+                        : request.getPaymentMethod()
+        );
         order.setPaymentStatus(PaymentStatus.UNPAID);
 
         order.setCustomerFullName(customer.getFullName());

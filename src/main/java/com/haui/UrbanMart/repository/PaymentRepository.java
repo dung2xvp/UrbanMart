@@ -14,4 +14,10 @@ public interface PaymentRepository extends JpaRepository<Payment, UUID> {
     );
 
     Optional<Payment> findByTransactionId(String transactionId);
+
+    Optional<Payment> findFirstByOrder_IdAndProviderAndStatusOrderByCreatedAtDesc(
+            UUID orderId,
+            String provider,
+            com.haui.UrbanMart.entity.PaymentAttemptStatus status
+    );
 }

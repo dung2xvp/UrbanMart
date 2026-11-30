@@ -236,6 +236,7 @@ public class OrderService {
 
         Order order = orderRepository.findByIdAndCustomer_Id(orderId, customerId)
                 .orElseThrow(() -> new ResourceNotFoundException("Không tìm thấy đơn hàng"));
+        UUID branchId = order.getBranch().getId();
 
         if (orderRepository.cancelByCustomerBeforeDispatch(
                 orderId,
@@ -252,7 +253,7 @@ public class OrderService {
         for (OrderItem item : orderItemRepository
                 .findAllByOrder_IdOrderByProduct_IdAsc(orderId)) {
             inventoryService.release(
-                    order.getBranch().getId(),
+                    branchId,
                     item.getProduct().getId(),
                     item.getQuantity(),
                     orderId,

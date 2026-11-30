@@ -3,6 +3,7 @@ package com.haui.UrbanMart.service;
 import com.haui.UrbanMart.config.VnpayConfig;
 import com.haui.UrbanMart.config.VnpayProperties;
 import com.haui.UrbanMart.entity.Order;
+import com.haui.UrbanMart.entity.OrderStatus;
 import com.haui.UrbanMart.entity.Payment;
 import com.haui.UrbanMart.entity.PaymentAttemptStatus;
 import com.haui.UrbanMart.entity.PaymentMethod;
@@ -124,6 +125,11 @@ class VnpayServiceTest {
         params.put("vnp_TransactionNo", "VNP-123");
         when(paymentRepository.findAllByProviderAndProviderReference("VNPAY", "UMORDER001"))
                 .thenReturn(List.of(payment));
+        when(orderRepository.recordSuccessfulVnpayPayment(order.getId()))
+                .thenAnswer(invocation -> {
+                    order.setPaymentStatus(PaymentStatus.PAID);
+                    return 1;
+                });
 
         Map<String, String> first = service.handleIpn(params);
         assertEquals("00", first.get("RspCode"));
@@ -133,6 +139,40 @@ class VnpayServiceTest {
         Map<String, String> second = service.handleIpn(params);
         assertEquals("00", second.get("RspCode"));
         verify(paymentRepository).save(payment);
+    }
+
+    @Test
+    void successfulIpnForCancelledOrderCreatesRefundRequirement() {
+        Order order = vnpayOrder(UUID.randomUUID());
+        order.setStatus(OrderStatus.CANCELLED);
+        order.setPaymentStatus(PaymentStatus.UNPAID);
+        Payment payment = new Payment();
+        payment.setOrder(order);
+        payment.setProvider("VNPAY");
+        payment.setAmount(order.getTotalAmount());
+        payment.setProviderReference("UMORDER001-LATE");
+        payment.setStatus(PaymentAttemptStatus.INITIATED);
+        when(paymentRepository.findAllByProviderAndProviderReference(
+                "VNPAY", "UMORDER001-LATE"
+        )).thenReturn(List.of(payment));
+        when(orderRepository.recordSuccessfulVnpayPayment(order.getId()))
+                .thenAnswer(invocation -> {
+                    order.setPaymentStatus(PaymentStatus.REFUND_PENDING);
+                    order.setRefundRequired(true);
+                    return 1;
+                });
+
+        Map<String, String> result = service.handleIpn(
+                signedParams("10000000", "00", "UMORDER001-LATE")
+        );
+
+        assertEquals("00", result.get("RspCode"));
+        assertEquals(OrderStatus.CANCELLED, order.getStatus());
+        assertEquals(PaymentStatus.REFUND_PENDING, order.getPaymentStatus());
+        assertTrue(order.isRefundRequired());
+        assertTrue(payment.isRefundRequired());
+        assertEquals(PaymentAttemptStatus.SUCCEEDED, payment.getStatus());
+        verify(orderRepository).markPaymentRefundRequiredForCancelledOrder(order.getId());
     }
 
     @Test

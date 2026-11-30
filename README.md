@@ -45,7 +45,7 @@ Các migration trong dự án được chạy thủ công bằng `psql`, không 
 **Trên macOS/Linux:**
 ```bash
 cd db/migrations
-for f in V1__extensions_and_enums.sql V2__users_and_addresses.sql V3__branches_catalog_inventory.sql V4__wishlist_and_cart.sql V5__cart_uniqueness_constraints.sql V6__product_discounts.sql V7__daily_fresh_products.sql V8__product_sku_sequence.sql V9__orders_payments_and_promotions.sql V10__inventory_reservations_and_movements.sql V11__backfill_branch_inventory_products.sql V12__branch_inventory_expiry_lots.sql V13__order_handover_confirmation.sql V14__voucher_details_and_conditions.sql V15__notifications.sql V16__recipes.sql V17__reviews.sql V18__food_incompatibilities.sql V19__fixed_branch_delivery_radius.sql V20__recipe_embeddings.sql V21__customer_order_cancellation.sql V22__customer_shared_carts.sql V23__branch_stock_requests.sql V24__branch_revenue_target.sql; do
+for f in V1__extensions_and_enums.sql V2__users_and_addresses.sql V3__branches_catalog_inventory.sql V4__wishlist_and_cart.sql V5__cart_uniqueness_constraints.sql V6__product_discounts.sql V7__daily_fresh_products.sql V8__product_sku_sequence.sql V9__orders_payments_and_promotions.sql V10__inventory_reservations_and_movements.sql V11__backfill_branch_inventory_products.sql V12__branch_inventory_expiry_lots.sql V13__order_handover_confirmation.sql V14__voucher_details_and_conditions.sql V15__notifications.sql V16__recipes.sql V17__reviews.sql V18__food_incompatibilities.sql V19__fixed_branch_delivery_radius.sql V20__recipe_embeddings.sql V21__customer_order_cancellation.sql V22__customer_shared_carts.sql V23__branch_stock_requests.sql V24__branch_revenue_target.sql V25__order_refund_audit.sql; do
   docker exec -i urbanmart-db psql -U urbanmart_user -d urbanmart -v ON_ERROR_STOP=1 -1 < "$f" || break
 done
 ```
@@ -53,7 +53,7 @@ done
 **Trên Windows (PowerShell)** — `<` không dùng được như Linux, phải dùng `Get-Content`:
 ```powershell
 cd db\migrations
-$files = "V1__extensions_and_enums.sql","V2__users_and_addresses.sql","V3__branches_catalog_inventory.sql","V4__wishlist_and_cart.sql","V5__cart_uniqueness_constraints.sql","V6__product_discounts.sql","V7__daily_fresh_products.sql","V8__product_sku_sequence.sql","V9__orders_payments_and_promotions.sql","V10__inventory_reservations_and_movements.sql","V11__backfill_branch_inventory_products.sql","V12__branch_inventory_expiry_lots.sql","V13__order_handover_confirmation.sql","V14__voucher_details_and_conditions.sql","V15__notifications.sql","V16__recipes.sql","V17__reviews.sql","V18__food_incompatibilities.sql","V19__fixed_branch_delivery_radius.sql","V20__recipe_embeddings.sql","V21__customer_order_cancellation.sql","V22__customer_shared_carts.sql","V23__branch_stock_requests.sql","V24__branch_revenue_target.sql"
+$files = "V1__extensions_and_enums.sql","V2__users_and_addresses.sql","V3__branches_catalog_inventory.sql","V4__wishlist_and_cart.sql","V5__cart_uniqueness_constraints.sql","V6__product_discounts.sql","V7__daily_fresh_products.sql","V8__product_sku_sequence.sql","V9__orders_payments_and_promotions.sql","V10__inventory_reservations_and_movements.sql","V11__backfill_branch_inventory_products.sql","V12__branch_inventory_expiry_lots.sql","V13__order_handover_confirmation.sql","V14__voucher_details_and_conditions.sql","V15__notifications.sql","V16__recipes.sql","V17__reviews.sql","V18__food_incompatibilities.sql","V19__fixed_branch_delivery_radius.sql","V20__recipe_embeddings.sql","V21__customer_order_cancellation.sql","V22__customer_shared_carts.sql","V23__branch_stock_requests.sql","V24__branch_revenue_target.sql","V25__order_refund_audit.sql"
 foreach ($f in $files) {
     Get-Content -Raw $f | docker exec -i urbanmart-db psql -U urbanmart_user -d urbanmart -v ON_ERROR_STOP=1 -1
     if ($LASTEXITCODE -ne 0) { break }
@@ -64,6 +64,13 @@ Nếu database đã chạy đến V23, áp dụng V24 một lần để bổ sun
 
 ```powershell
 Get-Content -Raw .\db\migrations\V24__branch_revenue_target.sql |
+  docker exec -i urbanmart-db psql -U urbanmart_user -d urbanmart -v ON_ERROR_STOP=1 -1
+```
+
+Nếu database đã chạy đến V24, áp dụng V25 một lần để lưu mã đối soát, thời điểm và tài khoản ADMIN xác nhận hoàn tiền:
+
+```powershell
+Get-Content -Raw .\db\migrations\V25__order_refund_audit.sql |
   docker exec -i urbanmart-db psql -U urbanmart_user -d urbanmart -v ON_ERROR_STOP=1 -1
 ```
 
@@ -599,6 +606,8 @@ PATCH /api/branches/{branchId}/orders/{orderId}/retry-delivery
 ```
 
 Luồng giao tận nơi: `PENDING` → `PROCESSING` → `SHIPPING` → `DELIVERED_PENDING_CONFIRMATION` → `COMPLETED`. Luồng khách tự lấy: `PENDING` → `PROCESSING` → `READY_FOR_PICKUP` → `DELIVERED_PENDING_CONFIRMATION` → `COMPLETED`. Nhân viên xác nhận bàn giao bằng `handover` sau khi giao thành công hoặc khách đã nhận hàng tại chi nhánh; việc này ghi `deliveredAt`. Khách có thể xác nhận nhận hàng bằng endpoint riêng. Nếu khách không xác nhận, hệ thống tự chuyển sang `COMPLETED` sau 72 giờ từ `deliveredAt` (tác vụ kiểm tra chạy mỗi phút). Đơn giao thất bại được ghi lý do và có thể chuyển lại sang `SHIPPING`; trạng thái này chưa khởi động thời hạn tự hoàn tất.
+
+Khách chỉ được hủy khi đơn còn `PENDING`; chi nhánh được hủy khi đơn `PENDING` hoặc `PROCESSING`. Nếu đơn VNPAY đã thanh toán, việc hủy chuyển thanh toán sang `REFUND_PENDING`; IPN báo thành công đến muộn sau khi hủy cũng được ghi nhận là cần hoàn tiền, không làm đơn sống lại. ADMIN xem các khoản cần xử lý tại `GET /api/admin/refunds?page=0&size=20` và xác nhận khoản đã hoàn tại `PATCH /api/admin/refunds/{orderId}/complete` với body `{"refundReference":"Mã giao dịch hoàn tiền/biên nhận"}`. API này chỉ ghi nhận hoàn tiền đã thực hiện bên ngoài ứng dụng; nó không gọi VNPAY và chỉ chuyển sang `REFUNDED` sau khi có giao dịch thanh toán thành công để đối chiếu. Mã tham chiếu, thời điểm và ADMIN xác nhận được lưu trên đơn; gọi lại cùng mã tham chiếu là an toàn.
 
 Khi khách đặt hàng thành công, backend lưu thông báo `ORDER` cho khách và phát sự kiện đơn mới đến tài khoản `BRANCH` đang gắn với chi nhánh đặt hàng. Khi nhân viên xác nhận, hủy, hoàn tất chuẩn bị, bàn giao, ghi nhận giao thất bại hoặc giao lại, khách nhận được thông báo cập nhật đơn hàng. Sự kiện realtime chỉ được phát sau khi transaction thành công; nếu bỏ lỡ sự kiện, nhân viên tải lại danh sách đơn bằng API `GET /api/branches/{branchId}/orders`.
 

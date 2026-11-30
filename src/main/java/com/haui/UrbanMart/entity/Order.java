@@ -176,6 +176,16 @@ public class Order {
     @Column(name = "refund_required", nullable = false)
     private boolean refundRequired;
 
+    @Column(name = "refund_reference", length = 150)
+    private String refundReference;
+
+    @Column(name = "refunded_at")
+    private OffsetDateTime refundedAt;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "refunded_by")
+    private User refundedBy;
+
     @CreationTimestamp
     @Column(name = "created_at", nullable = false, updatable = false)
     private OffsetDateTime createdAt;

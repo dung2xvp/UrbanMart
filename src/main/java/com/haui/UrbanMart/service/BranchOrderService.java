@@ -95,6 +95,7 @@ public class BranchOrderService {
                     "Chỉ đơn đang chờ xác nhận hoặc đang chuẩn bị mới có thể hủy"
             );
         }
+        orderRepository.markPaymentRefundRequired(orderId);
         for (OrderItem item : orderItemRepository
                 .findAllByOrder_IdOrderByProduct_IdAsc(orderId)) {
             inventoryService.release(

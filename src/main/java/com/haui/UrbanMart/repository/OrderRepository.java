@@ -2,6 +2,7 @@ package com.haui.UrbanMart.repository;
 
 import com.haui.UrbanMart.entity.Order;
 import com.haui.UrbanMart.entity.OrderStatus;
+import com.haui.UrbanMart.entity.PaymentStatus;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.EntityGraph;
@@ -55,6 +56,12 @@ public interface OrderRepository extends JpaRepository<Order, UUID> {
     Page<Order> findAllByBranch_IdAndStatusOrderByCreatedAtDesc(
             UUID branchId,
             OrderStatus status,
+            Pageable pageable
+    );
+
+    Page<Order> findAllByStatusAndPaymentStatusAndRefundRequiredTrueOrderByCancelledAtAsc(
+            OrderStatus status,
+            PaymentStatus paymentStatus,
             Pageable pageable
     );
 
@@ -249,6 +256,16 @@ public interface OrderRepository extends JpaRepository<Order, UUID> {
             cancelled_by = CAST(:actor AS order_actor),
             cancel_reason = :reason,
             cancelled_at = now(),
+            payment_status = CASE
+                WHEN payment_method = 'VNPAY' AND payment_status = 'PAID'
+                    THEN 'REFUND_PENDING'::payment_status
+                ELSE payment_status
+            END,
+            refund_required = CASE
+                WHEN payment_method = 'VNPAY' AND payment_status = 'PAID'
+                    THEN true
+                ELSE refund_required
+            END,
             updated_at = now()
         WHERE id = :orderId
           AND branch_id = :branchId
@@ -299,6 +316,74 @@ public interface OrderRepository extends JpaRepository<Order, UUID> {
           AND status = 'SUCCEEDED'
         """, nativeQuery = true)
     int markPaymentRefundRequired(@Param("orderId") UUID orderId);
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query(value = """
+        UPDATE orders
+        SET payment_status = CASE
+                WHEN status = 'CANCELLED' THEN 'REFUND_PENDING'::payment_status
+                ELSE 'PAID'::payment_status
+            END,
+            refund_required = CASE
+                WHEN status = 'CANCELLED' THEN true
+                ELSE refund_required
+            END,
+            paid_at = CASE
+                WHEN status = 'CANCELLED' THEN paid_at
+                ELSE now()
+            END,
+            updated_at = now()
+        WHERE id = :orderId
+        """, nativeQuery = true)
+    int recordSuccessfulVnpayPayment(@Param("orderId") UUID orderId);
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query(value = """
+        UPDATE payments
+        SET refund_required = true,
+            updated_at = now()
+        WHERE order_id = :orderId
+          AND status = 'SUCCEEDED'
+          AND EXISTS (
+              SELECT 1
+              FROM orders
+              WHERE id = :orderId
+                AND status = 'CANCELLED'
+                AND payment_status = 'REFUND_PENDING'
+          )
+        """, nativeQuery = true)
+    int markPaymentRefundRequiredForCancelledOrder(@Param("orderId") UUID orderId);
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query(value = """
+        UPDATE orders
+        SET payment_status = 'REFUNDED',
+            refund_required = false,
+            refund_reference = :refundReference,
+            refunded_at = now(),
+            refunded_by = :adminId,
+            updated_at = now()
+        WHERE id = :orderId
+          AND status = 'CANCELLED'
+          AND payment_status = 'REFUND_PENDING'
+          AND refund_required = true
+        """, nativeQuery = true)
+    int completeRefund(
+        @Param("orderId") UUID orderId,
+        @Param("adminId") UUID adminId,
+        @Param("refundReference") String refundReference
+    );
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query(value = """
+        UPDATE payments
+        SET refund_required = false,
+            updated_at = now()
+        WHERE order_id = :orderId
+          AND status = 'SUCCEEDED'
+          AND refund_required = true
+        """, nativeQuery = true)
+    int clearPaymentRefundRequired(@Param("orderId") UUID orderId);
 
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query(value = """

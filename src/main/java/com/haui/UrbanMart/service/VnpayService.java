@@ -3,6 +3,7 @@ package com.haui.UrbanMart.service;
 import com.haui.UrbanMart.config.VnpayConfig;
 import com.haui.UrbanMart.config.VnpayProperties;
 import com.haui.UrbanMart.entity.Order;
+import com.haui.UrbanMart.entity.OrderStatus;
 import com.haui.UrbanMart.entity.Payment;
 import com.haui.UrbanMart.entity.PaymentAttemptStatus;
 import com.haui.UrbanMart.entity.PaymentMethod;
@@ -186,11 +187,12 @@ public class VnpayService {
         payment.setTransactionId(params.get("vnp_TransactionNo"));
 
         if ("00".equals(responseCode)) {
+            orderRepository.recordSuccessfulVnpayPayment(order.getId());
             payment.setStatus(PaymentAttemptStatus.SUCCEEDED);
+            payment.setRefundRequired(order.getStatus()
+                    == OrderStatus.CANCELLED);
             paymentRepository.save(payment);
-            order.setPaymentStatus(PaymentStatus.PAID);
-            order.setPaidAt(OffsetDateTime.now());
-            orderRepository.save(order);
+            orderRepository.markPaymentRefundRequiredForCancelledOrder(order.getId());
             return ipnResult("00", "Thanh cong");
         }
 

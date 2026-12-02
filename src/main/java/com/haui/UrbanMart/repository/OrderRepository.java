@@ -3,9 +3,11 @@ package com.haui.UrbanMart.repository;
 import com.haui.UrbanMart.entity.Order;
 import com.haui.UrbanMart.entity.OrderStatus;
 import com.haui.UrbanMart.entity.PaymentStatus;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.EntityGraph;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -33,6 +35,18 @@ public interface OrderRepository extends JpaRepository<Order, UUID> {
 
     @EntityGraph(attributePaths = {"branch"})
     Optional<Order> findByIdAndCustomer_Id(UUID orderId, UUID customerId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+            SELECT orderRow
+            FROM Order orderRow
+            WHERE orderRow.id = :orderId
+              AND orderRow.customer.id = :customerId
+            """)
+    Optional<Order> findForReturnByIdAndCustomerId(
+            @Param("orderId") UUID orderId,
+            @Param("customerId") UUID customerId
+    );
 
     Optional<Order> findByCustomer_IdAndClientRequestId(
             UUID customerId,

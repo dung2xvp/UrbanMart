@@ -3,6 +3,7 @@ package com.haui.UrbanMart.service;
 import com.haui.UrbanMart.config.VnpayConfig;
 import com.haui.UrbanMart.config.VnpayProperties;
 import com.haui.UrbanMart.entity.Order;
+import com.haui.UrbanMart.entity.OrderReturn;
 import com.haui.UrbanMart.entity.OrderStatus;
 import com.haui.UrbanMart.entity.Payment;
 import com.haui.UrbanMart.entity.PaymentAttemptStatus;
@@ -19,6 +20,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.time.OffsetDateTime;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -36,6 +38,7 @@ class VnpayServiceTest {
     private OrderRepository orderRepository;
     private PaymentRepository paymentRepository;
     private VnpayProperties properties;
+    private VnpayApiClient vnpayApiClient;
     private VnpayService service;
 
     @BeforeEach
@@ -47,11 +50,19 @@ class VnpayServiceTest {
         properties.setHashSecret("TESTHASHSECRET");
         properties.setPayUrl("https://sandbox.example/payment");
         properties.setReturnUrl("http://localhost/api/vnpay/return");
+        properties.setApiUrl("https://sandbox.vnpayment.vn/merchant_webapi/api/transaction");
+        properties.setApiIpAddr("203.0.113.10");
         properties.setVersion("2.1.0");
         properties.setCommandPay("pay");
         properties.setOrderType("other");
         properties.setExpireMinutes(15);
-        service = new VnpayService(orderRepository, paymentRepository, properties);
+        vnpayApiClient = mock(VnpayApiClient.class);
+        service = new VnpayService(
+                orderRepository,
+                paymentRepository,
+                properties,
+                vnpayApiClient
+        );
     }
 
     @Test
@@ -224,6 +235,123 @@ class VnpayServiceTest {
         params.put("vnp_SecureHash", "invalid");
         VnpayService.PaymentReturn invalid = service.handlePaymentReturn(params);
         assertFalse(invalid.validSignature());
+    }
+
+    @Test
+    void submitsSignedPartialRefundAndVerifiesVnpayResponse() {
+        UUID returnId = UUID.randomUUID();
+        Order order = vnpayOrder(UUID.randomUUID());
+        Payment payment = new Payment();
+        payment.setOrder(order);
+        payment.setAmount(order.getTotalAmount());
+        payment.setProviderReference("UM-REF-001");
+        payment.setTransactionId("123456789");
+        payment.setTransactionDate("20261201123045");
+        payment.setCreatedAt(OffsetDateTime.now());
+        OrderReturn orderReturn = new OrderReturn();
+        orderReturn.setId(returnId);
+        orderReturn.setOrder(order);
+        orderReturn.setRefundAmount(new BigDecimal("25000"));
+
+        when(vnpayApiClient.postTransaction(
+                any(),
+                org.mockito.ArgumentMatchers.anyMap()
+        )).thenAnswer(invocation -> {
+            Map<String, String> request = invocation.getArgument(1);
+            assertEquals("refund", request.get("vnp_Command"));
+            assertEquals("03", request.get("vnp_TransactionType"));
+            assertEquals("2500000", request.get("vnp_Amount"));
+            assertEquals("UM-REF-001", request.get("vnp_TxnRef"));
+            assertEquals("123456789", request.get("vnp_TransactionNo"));
+            assertEquals("20261201123045", request.get("vnp_TransactionDate"));
+            assertEquals(
+                    VnpayConfig.hmacSHA512(
+                            properties.getHashSecret(),
+                            requestHashData(request)
+                    ),
+                    request.get("vnp_SecureHash")
+            );
+            return signedRefundResponse(request);
+        });
+
+        VnpayService.RefundResult result = service.refund(payment, orderReturn, "Admin User");
+
+        assertTrue(result.succeeded());
+        assertEquals("00", result.responseCode());
+        assertEquals("00", result.transactionStatus());
+        assertEquals(32, result.requestId().length());
+        assertEquals(result.requestId(), orderReturn.getRefundRequestId());
+    }
+
+    @Test
+    void rejectsRefundResponseWithInvalidSignature() {
+        Payment payment = new Payment();
+        payment.setAmount(new BigDecimal("100000"));
+        payment.setProviderReference("UM-REF-002");
+        payment.setTransactionId("123456789");
+        payment.setTransactionDate("20261201123045");
+        OrderReturn orderReturn = new OrderReturn();
+        orderReturn.setId(UUID.randomUUID());
+        orderReturn.setOrder(vnpayOrder(UUID.randomUUID()));
+        orderReturn.setRefundAmount(new BigDecimal("100000"));
+
+        when(vnpayApiClient.postTransaction(any(), org.mockito.ArgumentMatchers.anyMap()))
+                .thenReturn(Map.of(
+                        "vnp_ResponseCode", "00",
+                        "vnp_TransactionStatus", "00",
+                        "vnp_SecureHash", "bad"
+                ));
+
+        VnpayService.RefundResult result =
+                service.refund(payment, orderReturn, "Admin User");
+        assertFalse(result.succeeded());
+        assertEquals("INVALID_RESPONSE", result.responseCode());
+    }
+
+    private Map<String, Object> signedRefundResponse(Map<String, String> request) {
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("vnp_ResponseId", "RESP-123");
+        response.put("vnp_Command", "refund");
+        response.put("vnp_ResponseCode", "00");
+        response.put("vnp_Message", "Success");
+        response.put("vnp_TmnCode", properties.getTmnCode());
+        response.put("vnp_TxnRef", request.get("vnp_TxnRef"));
+        response.put("vnp_Amount", request.get("vnp_Amount"));
+        response.put("vnp_BankCode", "NCB");
+        response.put("vnp_PayDate", "20261202102030");
+        response.put("vnp_TransactionNo", "REFUND-123");
+        response.put("vnp_TransactionType", request.get("vnp_TransactionType"));
+        response.put("vnp_TransactionStatus", "00");
+        response.put("vnp_OrderInfo", request.get("vnp_OrderInfo"));
+        String[] fields = {
+                "vnp_ResponseId", "vnp_Command", "vnp_ResponseCode", "vnp_Message",
+                "vnp_TmnCode", "vnp_TxnRef", "vnp_Amount", "vnp_BankCode", "vnp_PayDate",
+                "vnp_TransactionNo", "vnp_TransactionType", "vnp_TransactionStatus",
+                "vnp_OrderInfo", "vnp_PromotionCode", "vnp_PromotionAmount"
+        };
+        String data = java.util.Arrays.stream(fields)
+                .map(field -> {
+                    Object value = response.get(field);
+                    return value == null ? "" : value.toString();
+                })
+                .collect(java.util.stream.Collectors.joining("|"));
+        response.put(
+                "vnp_SecureHash",
+                VnpayConfig.hmacSHA512(properties.getHashSecret(), data)
+        );
+        return response;
+    }
+
+    private String requestHashData(Map<String, String> request) {
+        String[] fields = {
+                "vnp_RequestId", "vnp_Version", "vnp_Command", "vnp_TmnCode",
+                "vnp_TransactionType", "vnp_TxnRef", "vnp_Amount", "vnp_TransactionNo",
+                "vnp_TransactionDate", "vnp_CreateBy", "vnp_CreateDate", "vnp_IpAddr",
+                "vnp_OrderInfo"
+        };
+        return java.util.Arrays.stream(fields)
+                .map(request::get)
+                .collect(java.util.stream.Collectors.joining("|"));
     }
 
     private Order vnpayOrder(UUID orderId) {

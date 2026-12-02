@@ -14,6 +14,7 @@ public class VnpayProperties {
     private String hashSecret;
     private String payUrl;
     private String apiUrl;
+    private String apiIpAddr;
     private String returnUrl;
     private String ipnUrl;
     private String version = "2.1.0";

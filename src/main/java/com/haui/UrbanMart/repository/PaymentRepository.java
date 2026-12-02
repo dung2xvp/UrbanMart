@@ -1,6 +1,7 @@
 package com.haui.UrbanMart.repository;
 
 import com.haui.UrbanMart.entity.Payment;
+import com.haui.UrbanMart.entity.PaymentAttemptStatus;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 import java.util.List;
@@ -18,6 +19,6 @@ public interface PaymentRepository extends JpaRepository<Payment, UUID> {
     Optional<Payment> findFirstByOrder_IdAndProviderAndStatusOrderByCreatedAtDesc(
             UUID orderId,
             String provider,
-            com.haui.UrbanMart.entity.PaymentAttemptStatus status
+            PaymentAttemptStatus status
     );
 }

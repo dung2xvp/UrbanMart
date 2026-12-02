@@ -53,6 +53,9 @@ public class Payment {
     @Column(name = "transaction_id", length = 150)
     private String transactionId;
 
+    @Column(name = "transaction_date", length = 14)
+    private String transactionDate;
+
     @Enumerated(EnumType.STRING)
     @JdbcTypeCode(SqlTypes.NAMED_ENUM)
     @Column(nullable = false)

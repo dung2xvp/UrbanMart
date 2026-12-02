@@ -8,6 +8,7 @@ import com.haui.UrbanMart.entity.Payment;
 import com.haui.UrbanMart.entity.PaymentAttemptStatus;
 import com.haui.UrbanMart.entity.PaymentMethod;
 import com.haui.UrbanMart.entity.PaymentStatus;
+import com.haui.UrbanMart.entity.OrderReturn;
 import com.haui.UrbanMart.exception.BadRequestException;
 import com.haui.UrbanMart.exception.ResourceNotFoundException;
 import com.haui.UrbanMart.repository.OrderRepository;
@@ -15,6 +16,7 @@ import com.haui.UrbanMart.repository.PaymentRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.client.RestClientException;
 
 import java.math.BigDecimal;
 import java.net.URLEncoder;
@@ -37,6 +39,7 @@ public class VnpayService {
     private final OrderRepository orderRepository;
     private final PaymentRepository paymentRepository;
     private final VnpayProperties properties;
+    private final VnpayApiClient vnpayApiClient;
 
     private static final DateTimeFormatter VN_FORMAT =
             DateTimeFormatter.ofPattern("yyyyMMddHHmmss")
@@ -92,7 +95,6 @@ public class VnpayService {
             payment.setCurrency("VND");
             payment.setProviderReference(txnRef);
             payment.setStatus(PaymentAttemptStatus.INITIATED);
-            payment = paymentRepository.save(payment);
         }
 
         order.setPaymentExpiresAt(expiresAt);
@@ -117,6 +119,8 @@ public class VnpayService {
         params.put("vnp_CreateDate", VN_FORMAT.format(OffsetDateTime.now(
                 ZoneId.of("Asia/Ho_Chi_Minh")).toInstant()));
         params.put("vnp_ExpireDate", VN_FORMAT.format(expiresAt.toInstant()));
+        payment.setTransactionDate(params.get("vnp_CreateDate"));
+        paymentRepository.save(payment);
 
         String hashData = buildHashData(params);
         String secureHash = VnpayConfig.hmacSHA512(properties.getHashSecret(), hashData);
@@ -128,6 +132,179 @@ public class VnpayService {
                 order.getTotalAmount(),
                 expiresAt
         );
+    }
+
+    public RefundResult refund(
+            Payment payment,
+            OrderReturn orderReturn,
+            String adminName
+    ) {
+        requireConfigured(properties.getApiUrl(), "Chưa cấu hình VNPAY API URL");
+        requireConfigured(properties.getApiIpAddr(), "Chưa cấu hình IP máy chủ gọi API VNPAY");
+        requireConfigured(properties.getHashSecret(), "Chưa cấu hình VNPAY hash secret");
+        requireConfigured(properties.getTmnCode(), "Chưa cấu hình VNPAY terminal code");
+        if (payment.getTransactionId() == null || payment.getTransactionId().isBlank()
+                || payment.getTransactionDate() == null
+                || payment.getTransactionDate().isBlank()) {
+            throw new BadRequestException(
+                    "Thiếu mã hoặc thời gian giao dịch VNPAY gốc để hoàn tiền"
+            );
+        }
+        if (adminName == null || adminName.isBlank()) {
+            throw new BadRequestException("Thiếu thông tin ADMIN khởi tạo hoàn tiền");
+        }
+
+        BigDecimal amount = orderReturn.getRefundAmount();
+        if (amount == null || amount.signum() <= 0
+                || amount.compareTo(payment.getAmount()) > 0) {
+            throw new BadRequestException("Số tiền hoàn VNPAY không hợp lệ");
+        }
+        String requestId = orderReturn.getRefundRequestId();
+        if (requestId == null || requestId.isBlank()) {
+            requestId = UUID.randomUUID().toString().replace("-", "");
+            orderReturn.setRefundRequestId(requestId);
+        }
+
+        String transactionType = amount.compareTo(payment.getAmount()) == 0 ? "02" : "03";
+        long amountInCents = amount.movePointRight(2).longValueExact();
+        String createDate = VN_FORMAT.format(OffsetDateTime.now(
+                ZoneId.of("Asia/Ho_Chi_Minh")).toInstant());
+
+        Map<String, String> params = new LinkedHashMap<>();
+        params.put("vnp_RequestId", requestId);
+        params.put("vnp_Version", properties.getVersion());
+        params.put("vnp_Command", "refund");
+        params.put("vnp_TmnCode", properties.getTmnCode());
+        params.put("vnp_TransactionType", transactionType);
+        params.put("vnp_TxnRef", payment.getProviderReference());
+        params.put("vnp_Amount", String.valueOf(amountInCents));
+        params.put("vnp_OrderInfo", "Hoan tien don hang " + orderReturn.getOrder().getOrderCode());
+        params.put("vnp_TransactionNo", payment.getTransactionId());
+        params.put("vnp_TransactionDate", payment.getTransactionDate());
+        params.put("vnp_CreateBy", adminName.trim());
+        params.put("vnp_CreateDate", createDate);
+        params.put("vnp_IpAddr", properties.getApiIpAddr());
+
+        String hashData = refundRequestHashData(params);
+        params.put("vnp_SecureHash", VnpayConfig.hmacSHA512(
+                properties.getHashSecret(),
+                hashData
+        ));
+        if (params.get("vnp_SecureHash").isBlank()) {
+            throw new IllegalStateException("Không thể tạo chữ ký yêu cầu hoàn tiền VNPAY");
+        }
+
+        Map<String, Object> response;
+        try {
+            response = vnpayApiClient.postTransaction(properties.getApiUrl(), params);
+        } catch (RestClientException ex) {
+            return new RefundResult(
+                    false,
+                    requestId,
+                    "TRANSPORT_ERROR",
+                    "Không nhận được phản hồi xác thực từ VNPAY; cần đối soát trước khi thử lại",
+                    null,
+                    transactionType,
+                    null
+            );
+        }
+
+        if (!verifyRefundResponse(response)
+                || !"refund".equals(responseValue(response, "vnp_Command"))
+                || !properties.getTmnCode().equals(responseValue(response, "vnp_TmnCode"))
+                || !payment.getProviderReference().equals(
+                        responseValue(response, "vnp_TxnRef"))
+                || !String.valueOf(amountInCents).equals(
+                        responseValue(response, "vnp_Amount"))
+                || !transactionType.equals(
+                        responseValue(response, "vnp_TransactionType"))) {
+            return new RefundResult(
+                    false,
+                    requestId,
+                    "INVALID_RESPONSE",
+                    "Phản hồi hoàn tiền VNPAY không hợp lệ; cần đối soát giao dịch",
+                    null,
+                    transactionType,
+                    null
+            );
+        }
+
+        String responseCode = responseValue(response, "vnp_ResponseCode");
+        String transactionStatus = responseValue(response, "vnp_TransactionStatus");
+        boolean succeeded = "00".equals(responseCode) && "00".equals(transactionStatus);
+        return new RefundResult(
+                succeeded,
+                requestId,
+                responseCode,
+                responseValue(response, "vnp_Message"),
+                responseValue(response, "vnp_TransactionNo"),
+                transactionType,
+                transactionStatus
+        );
+    }
+
+    private boolean verifyRefundResponse(Map<String, Object> response) {
+        String suppliedHash = responseValue(response, "vnp_SecureHash");
+        if (suppliedHash.isBlank()) {
+            return false;
+        }
+        String[] fields = {
+                "vnp_ResponseId",
+                "vnp_Command",
+                "vnp_ResponseCode",
+                "vnp_Message",
+                "vnp_TmnCode",
+                "vnp_TxnRef",
+                "vnp_Amount",
+                "vnp_BankCode",
+                "vnp_PayDate",
+                "vnp_TransactionNo",
+                "vnp_TransactionType",
+                "vnp_TransactionStatus",
+                "vnp_OrderInfo",
+                "vnp_PromotionCode",
+                "vnp_PromotionAmount"
+        };
+        String data = String.join("|", java.util.Arrays.stream(fields)
+                .map(field -> responseValue(response, field))
+                .toList());
+        String expectedHash = VnpayConfig.hmacSHA512(properties.getHashSecret(), data);
+        return !expectedHash.isBlank() && MessageDigest.isEqual(
+                suppliedHash.toLowerCase().getBytes(StandardCharsets.UTF_8),
+                expectedHash.getBytes(StandardCharsets.UTF_8)
+        );
+    }
+
+    private String refundRequestHashData(Map<String, String> params) {
+        String[] fields = {
+                "vnp_RequestId",
+                "vnp_Version",
+                "vnp_Command",
+                "vnp_TmnCode",
+                "vnp_TransactionType",
+                "vnp_TxnRef",
+                "vnp_Amount",
+                "vnp_TransactionNo",
+                "vnp_TransactionDate",
+                "vnp_CreateBy",
+                "vnp_CreateDate",
+                "vnp_IpAddr",
+                "vnp_OrderInfo"
+        };
+        return String.join("|", java.util.Arrays.stream(fields)
+                .map(params::get)
+                .toList());
+    }
+
+    private String responseValue(Map<String, Object> response, String name) {
+        Object value = response.get(name);
+        return value == null ? "" : value.toString();
+    }
+
+    private void requireConfigured(String value, String message) {
+        if (value == null || value.isBlank()) {
+            throw new IllegalStateException(message);
+        }
     }
 
     @Transactional
@@ -279,5 +456,15 @@ public class VnpayService {
             boolean succeeded,
             String responseCode,
             String txnRef
+    ) {}
+
+    public record RefundResult(
+            boolean succeeded,
+            String requestId,
+            String responseCode,
+            String message,
+            String transactionNo,
+            String transactionType,
+            String transactionStatus
     ) {}
 }

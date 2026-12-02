@@ -41,6 +41,8 @@ class OrderServiceTest {
         Product product = new Product();
         product.setId(productId);
         OrderItem item = new OrderItem();
+        UUID orderItemId = UUID.randomUUID();
+        item.setId(orderItemId);
         item.setProduct(product);
         item.setQuantity(2);
 
@@ -89,6 +91,8 @@ class OrderServiceTest {
 
         assertEquals(orderId, result.getId());
         assertEquals(OrderStatus.COMPLETED, result.getStatus());
+        assertEquals(orderItemId, result.getItems().getFirst().getOrderItemId());
+        assertEquals(productId, result.getItems().getFirst().getProductId());
         verify(orderRepository).confirmPickupOrder(orderId, customerId);
         verify(inventoryService).completePickup(
                 branchId, productId, 2, order, customerId

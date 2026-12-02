@@ -10,6 +10,7 @@ import java.util.UUID;
 @Getter
 @AllArgsConstructor
 public class OrderItemResponse {
+    private UUID orderItemId;
     private UUID productId;
     private String productName;
     private String sku;
@@ -31,6 +32,7 @@ public class OrderItemResponse {
             boolean canReview
     ) {
         return new OrderItemResponse(
+                item.getId(),
                 item.getProduct() == null ? null : item.getProduct().getId(),
                 item.getProductName(),
                 item.getSku(),

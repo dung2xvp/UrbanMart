@@ -374,6 +374,12 @@ Các API dashboard trả dữ liệu theo giờ Việt Nam. Doanh thu tính từ
 
 Model đơn hàng hiện chưa lưu kênh tạo đơn, vì vậy `orders-today` tạm tính tất cả đơn là Online (`onlineOrders=totalOrders`, `posOrders=0`).
 
+### Dashboard admin tổng
+
+Các endpoint `/api/admin/dashboard/**` chỉ dành cho role `ADMIN`. Doanh thu/GMV lấy từ đơn `COMPLETED` theo `completed_at`; mặc định các báo cáo dùng tháng hiện tại. Biểu đồ nhận `granularity=DAY|WEEK|MONTH` và tùy chọn `fromDate`, `toDate`, `branchId`. Các API danh mục, top chi nhánh và top sản phẩm nhận `month=YYYY-MM`; top sản phẩm nhận `categoryId=ALL|{UUID}`, `page` (bắt đầu từ 0) và `size=5|10|20|50`.
+
+`targetGmv` là tổng `targetRevenue` của chi nhánh đang hoạt động, không bao gồm kho. Doanh thu danh mục/top sản phẩm tính từ tổng dòng hàng; GMV dùng tổng tiền đơn. Tỷ lệ giao đúng hạn chỉ tính các đơn hoàn tất có `estimated_delivery_time`. `activeUsers` là số tài khoản khách hàng đang ACTIVE; retention là tỷ lệ khách mua ở tháng trước tiếp tục có đơn hoàn tất trong tháng hiện tại. Các tỷ lệ tăng trưởng/retention trả `null` nếu kỳ so sánh không có dữ liệu; tỷ lệ giao đúng hạn trả `null` nếu không có đơn đủ dữ liệu ETA. Hệ thống chưa có dữ liệu hạng thành viên nên `vipMembers` trả `null`. Export nhận `format=PDF|XLSX`, `reportType=SUMMARY|DETAILED`, `period=TODAY|WEEK|MONTH`, cùng `month` và `branchId` tùy chọn.
+
 ### Giỏ hàng dùng chung theo khách hàng
 
 Giỏ hàng không còn phụ thuộc một chi nhánh. `GET /api/cart` trả toàn bộ mặt hàng; mỗi mặt hàng có `branchId` riêng. Khi thêm hàng, request vẫn cần `branchId` để xác định chi nhánh kiểm tra tồn kho. Có thể cập nhật `branchId` trên `PATCH /api/cart/items/{itemId}` để chuyển mặt hàng sang chi nhánh khác; nếu giỏ đã có cùng sản phẩm ở chi nhánh đích, số lượng sẽ được gộp và kiểm tra lại tồn kho.

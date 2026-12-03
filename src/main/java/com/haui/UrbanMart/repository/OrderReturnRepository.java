@@ -42,6 +42,7 @@ public interface OrderReturnRepository extends JpaRepository<OrderReturn, UUID> 
     @EntityGraph(attributePaths = {"order", "customer", "reviewedBy", "refundedBy"})
     Optional<OrderReturn> findById(UUID id);
 
+    @EntityGraph(attributePaths = {"order", "customer", "reviewedBy", "refundedBy"})
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("""
             SELECT returnRow

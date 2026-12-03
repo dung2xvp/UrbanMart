@@ -248,6 +248,7 @@ public class OrderReturnService {
         orderReturn.setStatus(OrderReturnStatus.REFUND_PENDING);
         orderReturn.setAdminNote(normalizeNote(receipt.note()));
         orderReturn.setReceivedAt(OffsetDateTime.now());
+        orderReturnRepository.save(orderReturn);
         return toResponse(orderReturn);
     }
 

@@ -15,8 +15,8 @@ public class VnpayApiClient {
 
     private final RestClient restClient;
 
-    public VnpayApiClient(RestClient.Builder restClientBuilder) {
-        this.restClient = restClientBuilder.build();
+    public VnpayApiClient() {
+        this.restClient = RestClient.create();
     }
 
     public Map<String, Object> postTransaction(

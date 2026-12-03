@@ -235,6 +235,7 @@ class OrderReturnServiceTest {
 
         assertEquals(OrderReturnStatus.REFUND_PENDING, received.status());
         assertEquals(new BigDecimal("90.00"), received.refundAmount());
+        verify(returnRepository).save(orderReturn);
 
         var refunded = service.completeRefund(
                 returnId,

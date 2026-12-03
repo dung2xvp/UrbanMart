@@ -1,6 +1,7 @@
 package com.haui.UrbanMart.repository;
 
 import com.haui.UrbanMart.entity.Order;
+import com.haui.UrbanMart.entity.OrderActor;
 import com.haui.UrbanMart.entity.OrderStatus;
 import com.haui.UrbanMart.entity.PaymentStatus;
 import jakarta.persistence.LockModeType;
@@ -15,6 +16,7 @@ import org.springframework.data.repository.query.Param;
 
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -78,6 +80,67 @@ public interface OrderRepository extends JpaRepository<Order, UUID> {
             PaymentStatus paymentStatus,
             Pageable pageable
     );
+
+    @Query(
+            value = """
+                    SELECT u.id AS "customerId",
+                           u.full_name AS "customerName",
+                           u.phone AS "customerPhone",
+                           COUNT(o.id) AS "cancellationCount",
+                           SUM(CASE WHEN o.payment_method = 'COD' THEN 1 ELSE 0 END)
+                               AS "codCancellationCount"
+                    FROM orders o
+                    JOIN users u ON u.id = o.customer_id
+                    WHERE o.status = 'CANCELLED'
+                      AND o.cancelled_by = 'CUSTOMER'
+                      AND o.cancelled_at >= :start
+                      AND o.cancelled_at < :end
+                    GROUP BY u.id, u.full_name, u.phone
+                    HAVING COUNT(o.id) >= :threshold
+                    ORDER BY COUNT(o.id) DESC, u.id
+                    """,
+            countQuery = """
+                    SELECT COUNT(*)
+                    FROM (
+                        SELECT o.customer_id
+                        FROM orders o
+                        JOIN users u ON u.id = o.customer_id
+                        WHERE o.status = 'CANCELLED'
+                          AND o.cancelled_by = 'CUSTOMER'
+                          AND o.cancelled_at >= :start
+                          AND o.cancelled_at < :end
+                        GROUP BY o.customer_id
+                        HAVING COUNT(o.id) >= :threshold
+                    ) flagged_customers
+                    """,
+            nativeQuery = true
+    )
+    Page<CustomerCancellationSummary> findCustomerCancellationWarnings(
+            @Param("start") OffsetDateTime start,
+            @Param("end") OffsetDateTime end,
+            @Param("threshold") int threshold,
+            Pageable pageable
+    );
+
+    List<Order> findAllByCustomer_IdInAndStatusAndCancelledByAndCancelledAtGreaterThanEqualAndCancelledAtLessThanOrderByCancelledAtDesc(
+            List<UUID> customerIds,
+            OrderStatus status,
+            OrderActor cancelledBy,
+            OffsetDateTime start,
+            OffsetDateTime end
+    );
+
+    interface CustomerCancellationSummary {
+        UUID getCustomerId();
+
+        String getCustomerName();
+
+        String getCustomerPhone();
+
+        Long getCancellationCount();
+
+        Long getCodCancellationCount();
+    }
 
     @Query("""
             SELECT COALESCE(SUM(o.totalAmount), 0.00)

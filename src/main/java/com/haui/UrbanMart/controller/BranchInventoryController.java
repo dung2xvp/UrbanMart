@@ -11,11 +11,13 @@ import com.haui.UrbanMart.dto.response.BranchInventoryLotResponse;
 import com.haui.UrbanMart.dto.response.BranchInventoryProductResponse;
 import com.haui.UrbanMart.dto.response.BranchInventoryReportResponse;
 import com.haui.UrbanMart.dto.response.BranchInventoryResponse;
+import com.haui.UrbanMart.dto.response.BranchRestockSuggestionResponse;
 import com.haui.UrbanMart.dto.response.PageResponse;
 import com.haui.UrbanMart.dto.response.StockRequestResponse;
 import com.haui.UrbanMart.exception.BadRequestException;
 import com.haui.UrbanMart.security.CustomUserDetails;
 import com.haui.UrbanMart.service.BranchInventoryService;
+import com.haui.UrbanMart.service.BranchRestockSuggestionService;
 import com.haui.UrbanMart.service.StockRequestService;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import jakarta.validation.Valid;
@@ -47,6 +49,18 @@ public class BranchInventoryController {
 
     private final BranchInventoryService branchInventoryService;
     private final StockRequestService stockRequestService;
+    private final BranchRestockSuggestionService restockSuggestionService;
+
+    @GetMapping("/{branchId}/inventory/restock-suggestions")
+    public ApiResponse<BranchRestockSuggestionResponse> getRestockSuggestions(
+            @PathVariable UUID branchId,
+            @AuthenticationPrincipal CustomUserDetails currentUser
+    ) {
+        return ApiResponse.success(
+                "Lấy đề xuất nhập hàng thành công",
+                restockSuggestionService.getSuggestions(branchId, currentUser.getId())
+        );
+    }
 
     @GetMapping("/{branchId}/inventory/search")
     public ApiResponse<PageResponse<BranchInventoryProductResponse>> searchOwnInventory(

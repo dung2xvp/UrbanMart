@@ -767,6 +767,13 @@ Trước khi chạy tính năng, áp dụng migration `V20__recipe_embeddings.sq
 
 Endpoint thử nghiệm cũ `/api/test-ai` chỉ dành cho ADMIN. Test tự động dùng mock; không gọi Gemini thật.
 
+### AI dự báo nhu cầu và đề xuất nhập hàng (MVP)
+
+- Nhân viên chi nhánh gọi `GET /api/branches/{branchId}/inventory/restock-suggestions`; chỉ tài khoản `BRANCH` gắn với chính chi nhánh đó được truy cập. API chỉ xét sản phẩm đang kinh doanh và có dòng tồn kho tại chi nhánh.
+- Backend tính doanh số từ số lượng sản phẩm trong đơn có trạng thái `COMPLETED` trong 30 ngày gần nhất. Tồn khả dụng được tính bằng tồn tổng trừ hàng đang giữ và số lượng lô đã hết hạn; hàng đang về chỉ gồm phần số lượng đã duyệt nhưng chưa nhận trong yêu cầu ở trạng thái `APPROVED` hoặc `PARTIALLY_RECEIVED`.
+- Khi có lịch sử bán, tồn mục tiêu bằng `ceil(số bán 30 ngày × 7 / 30) + minStockLevel`; số lượng đề nghị bằng phần thiếu sau khi trừ tồn khả dụng và hàng đã duyệt đang về. Khi chưa có doanh số 30 ngày, chỉ đề xuất nếu tồn khả dụng cộng hàng đang về thấp hơn `minStockLevel`; trường hợp này được đánh dấu độ tin cậy `LOW`. Có doanh số được đánh dấu `MEDIUM`.
+- Gemini chỉ xếp hạng tối đa 30 đề xuất đã được backend tính toán và tạo lý do ngắn; mã sản phẩm không thuộc danh sách ứng viên bị loại, còn số liệu và số lượng đề nghị luôn do backend quyết định. Sản phẩm Gemini không xếp hạng vẫn được giữ lại ở cuối danh sách với lý do dự phòng dựa trên số liệu backend. Giới hạn sử dụng là 5 yêu cầu/tài khoản/phút qua Redis. Kết quả không tự tạo yêu cầu nhập: nhân viên cần kiểm tra rồi gửi yêu cầu qua API hiện có.
+
 ### AI tư vấn chat (MVP)
 
 - `POST /api/chat/send-message` yêu cầu tài khoản CUSTOMER và body gồm `mode` (`AI`), `sessionId` (tối đa 100 ký tự chữ/số, `_` hoặc `-`), `message` (tối đa 2000 ký tự), `branchId`, và `context` tùy chọn. Ví dụ: `{"mode":"AI","sessionId":"sess_123","message":"Gợi ý sản phẩm cho tôi","branchId":"<uuid>","context":{"categoryId":"<uuid>","currentCartTotal":250000},"attachments":[]}`.

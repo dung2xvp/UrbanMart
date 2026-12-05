@@ -16,6 +16,7 @@ public class AiRateLimitService {
 
     private static final int MAX_RECIPE_SUGGESTIONS_PER_MINUTE = 5;
     private static final int MAX_CHAT_MESSAGES_PER_MINUTE = 5;
+    private static final int MAX_RESTOCK_SUGGESTIONS_PER_MINUTE = 5;
     private static final Duration WINDOW = Duration.ofMinutes(1);
     private static final DefaultRedisScript<Long> INCREMENT_WITH_EXPIRY = new DefaultRedisScript<>("""
             local current = redis.call('INCR', KEYS[1])
@@ -40,6 +41,14 @@ public class AiRateLimitService {
                 "ai:chat:%s".formatted(userId),
                 MAX_CHAT_MESSAGES_PER_MINUTE,
                 "Bạn đã vượt quá 5 tin nhắn chat AI trong một phút"
+        );
+    }
+
+    public void checkRestockSuggestionLimit(UUID userId) {
+        checkLimit(
+                "ai:restock-suggestions:%s".formatted(userId),
+                MAX_RESTOCK_SUGGESTIONS_PER_MINUTE,
+                "Bạn đã vượt quá 5 yêu cầu gợi ý nhập hàng trong một phút"
         );
     }
 

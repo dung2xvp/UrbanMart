@@ -75,6 +75,33 @@ public interface OrderRepository extends JpaRepository<Order, UUID> {
             Pageable pageable
     );
 
+    @EntityGraph(attributePaths = {"branch"})
+    @Query(
+            value = """
+                    SELECT o
+                    FROM Order o
+                    WHERE o.branch.id = :branchId
+                      AND (:status IS NULL OR o.status = :status)
+                      AND (:fromDate IS NULL OR o.createdAt >= :fromDate)
+                      AND (:toDateExclusive IS NULL OR o.createdAt < :toDateExclusive)
+                    """,
+            countQuery = """
+                    SELECT COUNT(o)
+                    FROM Order o
+                    WHERE o.branch.id = :branchId
+                      AND (:status IS NULL OR o.status = :status)
+                      AND (:fromDate IS NULL OR o.createdAt >= :fromDate)
+                      AND (:toDateExclusive IS NULL OR o.createdAt < :toDateExclusive)
+                    """
+    )
+    Page<Order> findBranchOrders(
+            @Param("branchId") UUID branchId,
+            @Param("status") OrderStatus status,
+            @Param("fromDate") OffsetDateTime fromDate,
+            @Param("toDateExclusive") OffsetDateTime toDateExclusive,
+            Pageable pageable
+    );
+
     Page<Order> findAllByStatusAndPaymentStatusAndRefundRequiredTrueOrderByCancelledAtAsc(
             OrderStatus status,
             PaymentStatus paymentStatus,

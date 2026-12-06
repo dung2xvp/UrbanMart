@@ -9,6 +9,7 @@ import com.haui.UrbanMart.entity.DeliveryType;
 import com.haui.UrbanMart.entity.Order;
 import com.haui.UrbanMart.entity.OrderItem;
 import com.haui.UrbanMart.entity.OrderStatus;
+import com.haui.UrbanMart.exception.BadRequestException;
 import com.haui.UrbanMart.exception.ConflictException;
 import com.haui.UrbanMart.exception.ResourceNotFoundException;
 import com.haui.UrbanMart.repository.BranchRepository;
@@ -22,6 +23,9 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.IntSupplier;
@@ -29,6 +33,8 @@ import java.util.function.IntSupplier;
 @Service
 @RequiredArgsConstructor
 public class BranchOrderService {
+    private static final ZoneId BUSINESS_TIME_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
+
     private final BranchRepository branchRepository;
     private final OrderRepository orderRepository;
     private final OrderItemRepository orderItemRepository;
@@ -42,14 +48,26 @@ public class BranchOrderService {
             UUID branchId,
             UUID accountId,
             OrderStatus status,
+            LocalDate fromDate,
+            LocalDate toDate,
             Pageable pageable
     ) {
         requireBranchForAccount(branchId, accountId);
-        Page<Order> orders = status == null
-                ? orderRepository.findAllByBranch_IdOrderByCreatedAtDesc(branchId, pageable)
-                : orderRepository.findAllByBranch_IdAndStatusOrderByCreatedAtDesc(
-                        branchId, status, pageable
-                );
+        if (fromDate != null && toDate != null && fromDate.isAfter(toDate)) {
+            throw new BadRequestException("fromDate phải nhỏ hơn hoặc bằng toDate");
+        }
+        if (LocalDate.MAX.equals(toDate)) {
+            throw new BadRequestException("toDate nằm ngoài khoảng thời gian hỗ trợ");
+        }
+        OffsetDateTime fromDateTime = fromDate == null
+                ? null
+                : fromDate.atStartOfDay(BUSINESS_TIME_ZONE).toOffsetDateTime();
+        OffsetDateTime toDateExclusive = toDate == null
+                ? null
+                : toDate.plusDays(1).atStartOfDay(BUSINESS_TIME_ZONE).toOffsetDateTime();
+        Page<Order> orders = orderRepository.findBranchOrders(
+                branchId, status, fromDateTime, toDateExclusive, pageable
+        );
         return orders.map(OrderSummaryResponse::from);
     }
 

@@ -6,6 +6,7 @@ import com.haui.UrbanMart.entity.OrderStatus;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.data.domain.PageRequest;
 
 import java.time.OffsetDateTime;
 import java.util.UUID;
@@ -44,6 +45,13 @@ class UrbanMartApplicationTests {
 		assertTrue(orderItemRepository.findHourlyRevenue(branchId, start, end).isEmpty());
 		assertTrue(orderItemRepository.findTopSellingProducts(
 				branchId, start, end, 5
+		).isEmpty());
+	}
+
+	@Test
+	void branchOrdersQueryAcceptsNullFiltersOnPostgres() {
+		assertTrue(orderRepository.findBranchOrders(
+				UUID.randomUUID(), null, null, null, PageRequest.of(0, 20)
 		).isEmpty());
 	}
 

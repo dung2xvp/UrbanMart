@@ -81,17 +81,17 @@ public interface OrderRepository extends JpaRepository<Order, UUID> {
                     SELECT o
                     FROM Order o
                     WHERE o.branch.id = :branchId
-                      AND (:status IS NULL OR o.status = :status)
-                      AND (:fromDate IS NULL OR o.createdAt >= :fromDate)
-                      AND (:toDateExclusive IS NULL OR o.createdAt < :toDateExclusive)
+                      AND (CAST(:status AS string) IS NULL OR o.status = :status)
+                      AND (CAST(:fromDate AS timestamp) IS NULL OR o.createdAt >= :fromDate)
+                      AND (CAST(:toDateExclusive AS timestamp) IS NULL OR o.createdAt < :toDateExclusive)
                     """,
             countQuery = """
                     SELECT COUNT(o)
                     FROM Order o
                     WHERE o.branch.id = :branchId
-                      AND (:status IS NULL OR o.status = :status)
-                      AND (:fromDate IS NULL OR o.createdAt >= :fromDate)
-                      AND (:toDateExclusive IS NULL OR o.createdAt < :toDateExclusive)
+                      AND (CAST(:status AS string) IS NULL OR o.status = :status)
+                      AND (CAST(:fromDate AS timestamp) IS NULL OR o.createdAt >= :fromDate)
+                      AND (CAST(:toDateExclusive AS timestamp) IS NULL OR o.createdAt < :toDateExclusive)
                     """
     )
     Page<Order> findBranchOrders(

@@ -4,6 +4,7 @@ import com.haui.UrbanMart.dto.request.AdminUserCreateRequest;
 import com.haui.UrbanMart.dto.request.AdminUserUpdateRequest;
 import com.haui.UrbanMart.dto.response.AdminUserResponse;
 import com.haui.UrbanMart.entity.Branch;
+import com.haui.UrbanMart.entity.OrderStatus;
 import com.haui.UrbanMart.entity.User;
 import com.haui.UrbanMart.entity.UserRole;
 import com.haui.UrbanMart.entity.UserStatus;
@@ -11,6 +12,7 @@ import com.haui.UrbanMart.exception.BadRequestException;
 import com.haui.UrbanMart.exception.ConflictException;
 import com.haui.UrbanMart.exception.ResourceNotFoundException;
 import com.haui.UrbanMart.repository.BranchRepository;
+import com.haui.UrbanMart.repository.OrderRepository;
 import com.haui.UrbanMart.repository.UserRepository;
 import jakarta.persistence.criteria.Predicate;
 import lombok.RequiredArgsConstructor;
@@ -26,6 +28,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 @Service
@@ -34,7 +37,17 @@ public class AdminUserService {
 
     private final UserRepository userRepository;
     private final BranchRepository branchRepository;
+    private final OrderRepository orderRepository;
     private final PasswordEncoder passwordEncoder;
+
+    private static final Set<OrderStatus> ORDERS_REQUIRING_ACTION = Set.of(
+            OrderStatus.PENDING,
+            OrderStatus.PROCESSING,
+            OrderStatus.SHIPPING,
+            OrderStatus.READY_FOR_PICKUP,
+            OrderStatus.DELIVERY_FAILED,
+            OrderStatus.DELIVERED_PENDING_CONFIRMATION
+    );
 
     @Transactional(readOnly = true)
     public Page<AdminUserResponse> getUsers(
@@ -116,6 +129,11 @@ public class AdminUserService {
 
         validateBranchAssignment(request.role(), request.branchId());
         ensureUniqueCredentials(request.phone(), request.email(), userId);
+        if (user.getRole() == UserRole.BRANCH
+                && (request.role() != UserRole.BRANCH
+                || request.status() != UserStatus.ACTIVE)) {
+            ensureBranchCanBeUnassigned(userId);
+        }
         preventRemovingLastActiveAdmin(user, request.role(), request.status());
 
         applyUserDetails(
@@ -152,15 +170,29 @@ public class AdminUserService {
         }
 
         User user = findUser(userId);
+        Branch branch = ensureBranchCanBeUnassigned(userId);
         preventRemovingLastActiveAdmin(user, user.getRole(), UserStatus.LOCKED);
         user.setStatus(UserStatus.LOCKED);
-        Branch branch = branchRepository.findByAccount_Id(userId).orElse(null);
         if (branch != null) {
             branch.setAccount(null);
             branchRepository.save(branch);
         }
         userRepository.save(user);
         return toResponse(user, null);
+    }
+
+    private Branch ensureBranchCanBeUnassigned(UUID userId) {
+        Branch branch = branchRepository.findByAccount_Id(userId).orElse(null);
+        if (branch != null
+                && orderRepository.existsByBranch_IdAndStatusIn(
+                        branch.getId(),
+                        ORDERS_REQUIRING_ACTION
+                )) {
+            throw new ConflictException(
+                    "Đang có đơn hàng tại chi nhánh, không thể tạm khóa"
+            );
+        }
+        return branch;
     }
 
     private User findUser(UUID userId) {

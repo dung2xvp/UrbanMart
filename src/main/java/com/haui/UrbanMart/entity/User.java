@@ -31,7 +31,7 @@ public class User {
     @Column(unique = true, length = 150)
     private String email;
 
-    @Column(name = "password_hash", nullable = false)
+    @Column(name = "password_hash")
     private String passwordHash;
 
     @Column(name = "birth_date")

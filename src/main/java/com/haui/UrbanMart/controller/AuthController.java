@@ -3,9 +3,11 @@ package com.haui.UrbanMart.controller;
 import com.haui.UrbanMart.dto.request.*;
 import com.haui.UrbanMart.dto.response.ApiResponse;
 import com.haui.UrbanMart.dto.response.LoginResponse;
+import com.haui.UrbanMart.dto.response.GoogleLoginResponse;
 import com.haui.UrbanMart.dto.response.UserResponse;
 import com.haui.UrbanMart.security.CustomUserDetails;
 import com.haui.UrbanMart.service.AuthService;
+import com.haui.UrbanMart.service.GoogleAuthService;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import jakarta.validation.Valid;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -18,6 +20,7 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public class AuthController {
     private final AuthService authService;
+    private final GoogleAuthService googleAuthService;
 
     @PostMapping ("/register")
     public ApiResponse<Void> register (@Valid @RequestBody UserCreationRequest request) {
@@ -46,6 +49,32 @@ public class AuthController {
                 "Đăng nhập thành công",
                 response
         );
+    }
+
+    @PostMapping("/google")
+    public ApiResponse<GoogleLoginResponse> googleLogin(
+            @Valid @RequestBody GoogleLoginRequest request) {
+        return ApiResponse.success(
+                "Xử lý đăng nhập Google thành công",
+                googleAuthService.login(request.getIdToken())
+        );
+    }
+
+    @PostMapping("/google/profile/complete")
+    public ApiResponse<LoginResponse> completeGoogleProfile(
+            @Valid @RequestBody GoogleProfileCompletionRequest request) {
+        return ApiResponse.success(
+                "Hoàn tất hồ sơ và đăng nhập thành công",
+                googleAuthService.completeProfile(request)
+        );
+    }
+
+    @PostMapping("/google/link")
+    public ApiResponse<Void> linkGoogleAccount(
+            @AuthenticationPrincipal CustomUserDetails currentUser,
+            @Valid @RequestBody GoogleLoginRequest request) {
+        googleAuthService.linkToExistingAccount(currentUser.getId(), request.getIdToken());
+        return ApiResponse.success("Đã liên kết tài khoản Google", null);
     }
 
     @PostMapping ("/forgot-password")

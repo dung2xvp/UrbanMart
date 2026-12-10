@@ -45,7 +45,7 @@ Các migration trong dự án được chạy thủ công bằng `psql`, không 
 **Trên macOS/Linux:**
 ```bash
 cd db/migrations
-for f in V1__extensions_and_enums.sql V2__users_and_addresses.sql V3__branches_catalog_inventory.sql V4__wishlist_and_cart.sql V5__cart_uniqueness_constraints.sql V6__product_discounts.sql V7__daily_fresh_products.sql V8__product_sku_sequence.sql V9__orders_payments_and_promotions.sql V10__inventory_reservations_and_movements.sql V11__backfill_branch_inventory_products.sql V12__branch_inventory_expiry_lots.sql V13__order_handover_confirmation.sql V14__voucher_details_and_conditions.sql V15__notifications.sql V16__recipes.sql V17__reviews.sql V18__food_incompatibilities.sql V19__fixed_branch_delivery_radius.sql V20__recipe_embeddings.sql V21__customer_order_cancellation.sql V22__customer_shared_carts.sql V23__branch_stock_requests.sql V24__branch_revenue_target.sql V25__order_refund_audit.sql V26__order_returns.sql V27__vnpay_refund_support.sql; do
+for f in V1__extensions_and_enums.sql V2__users_and_addresses.sql V3__branches_catalog_inventory.sql V4__wishlist_and_cart.sql V5__cart_uniqueness_constraints.sql V6__product_discounts.sql V7__daily_fresh_products.sql V8__product_sku_sequence.sql V9__orders_payments_and_promotions.sql V10__inventory_reservations_and_movements.sql V11__backfill_branch_inventory_products.sql V12__branch_inventory_expiry_lots.sql V13__order_handover_confirmation.sql V14__voucher_details_and_conditions.sql V15__notifications.sql V16__recipes.sql V17__reviews.sql V18__food_incompatibilities.sql V19__fixed_branch_delivery_radius.sql V20__recipe_embeddings.sql V21__customer_order_cancellation.sql V22__customer_shared_carts.sql V23__branch_stock_requests.sql V24__branch_revenue_target.sql V25__order_refund_audit.sql V26__order_returns.sql V27__vnpay_refund_support.sql V28__google_account_identities.sql; do
   docker exec -i urbanmart-db psql -U urbanmart_user -d urbanmart -v ON_ERROR_STOP=1 -1 < "$f" || break
 done
 ```
@@ -53,7 +53,7 @@ done
 **Trên Windows (PowerShell)** — `<` không dùng được như Linux, phải dùng `Get-Content`:
 ```powershell
 cd db\migrations
-$files = "V1__extensions_and_enums.sql","V2__users_and_addresses.sql","V3__branches_catalog_inventory.sql","V4__wishlist_and_cart.sql","V5__cart_uniqueness_constraints.sql","V6__product_discounts.sql","V7__daily_fresh_products.sql","V8__product_sku_sequence.sql","V9__orders_payments_and_promotions.sql","V10__inventory_reservations_and_movements.sql","V11__backfill_branch_inventory_products.sql","V12__branch_inventory_expiry_lots.sql","V13__order_handover_confirmation.sql","V14__voucher_details_and_conditions.sql","V15__notifications.sql","V16__recipes.sql","V17__reviews.sql","V18__food_incompatibilities.sql","V19__fixed_branch_delivery_radius.sql","V20__recipe_embeddings.sql","V21__customer_order_cancellation.sql","V22__customer_shared_carts.sql","V23__branch_stock_requests.sql","V24__branch_revenue_target.sql","V25__order_refund_audit.sql","V26__order_returns.sql","V27__vnpay_refund_support.sql"
+$files = "V1__extensions_and_enums.sql","V2__users_and_addresses.sql","V3__branches_catalog_inventory.sql","V4__wishlist_and_cart.sql","V5__cart_uniqueness_constraints.sql","V6__product_discounts.sql","V7__daily_fresh_products.sql","V8__product_sku_sequence.sql","V9__orders_payments_and_promotions.sql","V10__inventory_reservations_and_movements.sql","V11__backfill_branch_inventory_products.sql","V12__branch_inventory_expiry_lots.sql","V13__order_handover_confirmation.sql","V14__voucher_details_and_conditions.sql","V15__notifications.sql","V16__recipes.sql","V17__reviews.sql","V18__food_incompatibilities.sql","V19__fixed_branch_delivery_radius.sql","V20__recipe_embeddings.sql","V21__customer_order_cancellation.sql","V22__customer_shared_carts.sql","V23__branch_stock_requests.sql","V24__branch_revenue_target.sql","V25__order_refund_audit.sql","V26__order_returns.sql","V27__vnpay_refund_support.sql","V28__google_account_identities.sql"
 foreach ($f in $files) {
     Get-Content -Raw $f | docker exec -i urbanmart-db psql -U urbanmart_user -d urbanmart -v ON_ERROR_STOP=1 -1
     if ($LASTEXITCODE -ne 0) { break }
@@ -85,6 +85,13 @@ Nếu database đã chạy đến V26, áp dụng V27 một lần để lưu th�
 
 ```powershell
 Get-Content -Raw .\db\migrations\V27__vnpay_refund_support.sql |
+  docker exec -i urbanmart-db psql -U urbanmart_user -d urbanmart -v ON_ERROR_STOP=1 -1
+```
+
+Nếu database đã chạy đến V27, áp dụng V28 một lần để tạo liên kết danh tính Google và cho phép tài khoản Google không có mật khẩu cục bộ:
+
+```powershell
+Get-Content -Raw .\db\migrations\V28__google_account_identities.sql |
   docker exec -i urbanmart-db psql -U urbanmart_user -d urbanmart -v ON_ERROR_STOP=1 -1
 ```
 
@@ -340,12 +347,27 @@ Test nhanh xác nhận chạy đúng:
 curl http://localhost:8080/api/health
 ```
 
+### Đăng nhập Google (backend)
+
+Tạo OAuth 2.0 **Web client ID** trong Google Cloud Console, cấu hình cùng client ID cho frontend và đặt biến `GOOGLE_CLIENT_ID` ở backend. Frontend gửi **Google ID token** (không phải access token) đến `POST /api/auth/google`:
+
+```json
+{ "idToken": "<Google ID token>" }
+```
+
+`data.action` có ba giá trị: `LOGIN` trả JWT ứng dụng, `COMPLETE_PROFILE` trả `onboardingToken` ngắn hạn, hoặc `LINK_ACCOUNT` khi email Google thuộc tài khoản UrbanMart đã có. Không tự liên kết tài khoản theo email. Với `LINK_ACCOUNT`, người dùng đăng nhập tài khoản cũ trước rồi gọi `POST /api/auth/google/link` cùng ID token Google và JWT hiện tại.
+
+Với `COMPLETE_PROFILE`, gửi `onboardingToken` và số điện thoại dạng `0xxxxxxxxx` đến `POST /api/auth/google/profile/complete`. Không cần mật khẩu vì Google đã xác thực người dùng; tài khoản đăng nhập Google chỉ lưu danh tính Google và không tạo mật khẩu cục bộ giả. Ngày sinh và giới tính có thể gửi thêm nhưng không bắt buộc (như đăng ký thường). Backend kiểm tra số điện thoại theo định dạng và tính duy nhất. Đây chỉ là thu thập số điện thoại, **không gửi OTP email/SMS và không xác minh quyền sở hữu số điện thoại**. Nếu sau này muốn đăng nhập bằng số điện thoại/mật khẩu, người dùng có thể đặt mật khẩu qua luồng quên mật khẩu. Địa chỉ không bắt buộc ở bước này và có thể thêm sau qua `/api/addresses`.
+
+Hồ sơ sau đăng ký hiện cho phép cập nhật họ tên, email, ngày sinh và giới tính qua `PATCH /api/users/me`; email phải hợp lệ và không được trùng email khác. Số điện thoại hiện không có trong API cập nhật hồ sơ nên không thể đổi qua endpoint đó; số điện thoại đã thu thập cũng chưa được xác minh. Migration V28 phải được áp dụng trước khi chạy phiên bản này trên database đã tồn tại.
+
 ## API hiện có (tuần 4–7)
 
 | Nhóm API | Endpoint / chức năng | Trạng thái |
 |---|---|---|
 | Đăng ký + xác thực OTP | `/api/auth/register`, `/verify-otp`, `/resend-otp` | ✅ Đã code |
 | Đăng nhập, quên/đổi mật khẩu | `/api/auth/login`, `/forgot-password`, `/reset-password`, `/change-password` | ✅ Đã code |
+| Đăng nhập Google + hoàn tất hồ sơ | `/api/auth/google`, `/google/profile/complete`, `/google/link` | ✅ Đã code |
 | Sửa thông tin cá nhân | `/api/users/me` | ✅ Đã code |
 | CRUD địa chỉ | `/api/addresses` | ✅ Đã code |
 | Chi nhánh gần khách | `/api/branches/nearby` | ✅ Đã code |

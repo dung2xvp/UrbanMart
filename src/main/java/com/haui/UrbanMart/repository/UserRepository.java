@@ -28,8 +28,10 @@ public interface UserRepository extends JpaRepository<User, UUID>, JpaSpecificat
 
     Optional<User> findByPhone(String phone);
     Optional<User> findByEmail(String email);
+    Optional<User> findByEmailIgnoreCase(String email);
     boolean existsByPhone (String phone);
     boolean existsByEmail (String email);
+    boolean existsByEmailIgnoreCase(String email);
     boolean existsByPhoneAndIdNot(String phone, UUID userId);
     boolean existsByEmailAndIdNot(String email, UUID userId);
     long countByRoleAndStatus(UserRole role, UserStatus status);

@@ -108,6 +108,9 @@ public class AuthService {
         if (user.getStatus() != UserStatus.ACTIVE) {
             throw new BadRequestException("Tài khoản đã bị khóa");
         }
+        if (user.getPasswordHash() == null) {
+            throw new BadRequestException("Thông tin đăng nhập không hợp lệ");
+        }
 
         OffsetDateTime now = OffsetDateTime.now();
 
@@ -214,6 +217,12 @@ public class AuthService {
 
         if (!request.getNewPassword().equals(request.getConfirmNewPassword())) {
             throw new BadRequestException("Mật khẩu mới và mật khẩu xác nhận không khớp");
+        }
+
+        if (user.getPasswordHash() == null) {
+            throw new UnauthorizedException(
+                    "Tài khoản chưa có mật khẩu. Vui lòng đặt mật khẩu qua chức năng quên mật khẩu"
+            );
         }
 
         if (!passwordEncoder.matches(request.getOldPassword(), user.getPasswordHash())) {

@@ -1,6 +1,6 @@
 # Spec: Độ tin cậy của các tính năng AI (UrbanMart) — V1
 
-Trạng thái: implemented (đã cài đặt và xác minh bằng 108 unit test; chờ kiểm tra thủ công với `GEMINI_API_KEY` thật).
+Trạng thái: implemented (đã xác minh bằng 108 unit test và kiểm tra thực tế phần gợi ý sản phẩm).
 
 ## Objective
 

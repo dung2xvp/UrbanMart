@@ -1,6 +1,7 @@
 package com.haui.UrbanMart.service;
 
 import com.haui.UrbanMart.dto.ChatMode;
+import com.haui.UrbanMart.dto.ChatResponseType;
 import com.haui.UrbanMart.dto.request.ChatRequest;
 import com.haui.UrbanMart.dto.response.ChatMessageResponse;
 import com.haui.UrbanMart.dto.response.ProductResponse;
@@ -12,6 +13,13 @@ import com.haui.UrbanMart.exception.FeatureNotImplementedException;
 import com.haui.UrbanMart.repository.BranchInventoryRepository;
 import com.haui.UrbanMart.repository.ProductListSort;
 import com.haui.UrbanMart.service.OrderService.CartVoucherContext;
+import com.haui.UrbanMart.service.chat.ChatHistoryEntry;
+import com.haui.UrbanMart.service.chat.ChatHistoryPort;
+import com.haui.UrbanMart.service.chat.ChatIntent;
+import com.haui.UrbanMart.service.chat.ChatIntentClassifier;
+import com.haui.UrbanMart.service.chat.ChatIntentContext;
+import com.haui.UrbanMart.service.chat.ChatIntentHandler;
+import com.haui.UrbanMart.service.chat.ChatTurnResult;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.google.genai.GoogleGenAiChatOptions;
 import org.springframework.data.domain.PageRequest;
@@ -25,10 +33,12 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.EnumMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.Locale;
@@ -45,6 +55,7 @@ public class ChatAssistantService {
     private static final int MAX_VOUCHER_SUGGESTIONS = 3;
     private static final int MAX_PRODUCT_SEARCH_TERMS = 3;
     private static final int MAX_REPLY_LENGTH = 2000;
+    private static final int MAX_HISTORY_TURNS = 6;
     private static final Set<String> PRODUCT_SEARCH_STOP_WORDS = Set.of(
             "gợi", "ý", "sản", "phẩm", "có", "trong", "cửa", "hàng",
             "cho", "tôi", "mình", "mua", "tìm", "các", "loại", "những",
@@ -75,12 +86,12 @@ public class ChatAssistantService {
             cần mua thêm. Không suy diễn thông tin giao hàng, đổi trả, hạn dùng, bảo quản,
             xuất xứ, chứng nhận, dị ứng, sức khỏe, đơn hàng hay dữ liệu không có trong ngữ
             cảnh; với câu hỏi đó hãy nói rõ hệ thống hiện chưa có dữ liệu để xác minh.
-            Trả lời bằng tiếng Việt, ngắn gọn, chỉ trả JSON
-            đúng cấu trúc:
+            Trả lời bằng tiếng Việt, ngắn gọn (có thể dùng Markdown in đậm, gạch đầu dòng
+            bên trong chuỗi replyText), chỉ trả JSON đúng cấu trúc:
             {"replyText":"...","productIds":["UUID"],"voucherIds":["UUID"]}.
             Mảng ID phải luôn có, tối đa 5 sản phẩm và 3 voucher. Nếu danh sách sản phẩm
             rỗng, hãy mời khách hàng nêu rõ tên sản phẩm hoặc món cần mua. Nếu không phù
-            hợp, trả mảng rỗng. Không thêm Markdown hay nội dung ngoài JSON.
+            hợp, trả mảng rỗng. Không thêm nội dung hay khối code ngoài JSON.
             """;
 
     private static final List<String> QUICK_REPLIES = List.of(
@@ -95,6 +106,9 @@ public class ChatAssistantService {
     private final BranchInventoryRepository branchInventoryRepository;
     private final VoucherService voucherService;
     private final OrderService orderService;
+    private final ChatIntentClassifier intentClassifier;
+    private final Map<ChatIntent, ChatIntentHandler> intentHandlers;
+    private final Optional<ChatHistoryPort> historyPort;
 
     public ChatAssistantService(
             ChatClient.Builder chatClientBuilder,
@@ -102,7 +116,10 @@ public class ChatAssistantService {
             ProductService productService,
             BranchInventoryRepository branchInventoryRepository,
             VoucherService voucherService,
-            OrderService orderService
+            OrderService orderService,
+            ChatIntentClassifier intentClassifier,
+            List<ChatIntentHandler> intentHandlers,
+            Optional<ChatHistoryPort> historyPort
     ) {
         this.chatClient = chatClientBuilder.build();
         this.objectMapper = objectMapper;
@@ -110,6 +127,17 @@ public class ChatAssistantService {
         this.branchInventoryRepository = branchInventoryRepository;
         this.voucherService = voucherService;
         this.orderService = orderService;
+        this.intentClassifier = intentClassifier;
+        Map<ChatIntent, ChatIntentHandler> handlersByIntent = new EnumMap<>(ChatIntent.class);
+        if (intentHandlers != null) {
+            for (ChatIntentHandler handler : intentHandlers) {
+                for (ChatIntent supported : handler.supportedIntents()) {
+                    handlersByIntent.put(supported, handler);
+                }
+            }
+        }
+        this.intentHandlers = Collections.unmodifiableMap(handlersByIntent);
+        this.historyPort = historyPort == null ? Optional.empty() : historyPort;
     }
 
     public ChatMessageResponse send(UUID customerId, ChatRequest request) {
@@ -122,6 +150,45 @@ public class ChatAssistantService {
             throw new BadRequestException(
                     "Chat hiện chưa hỗ trợ tệp đính kèm"
             );
+        }
+
+        List<ChatHistoryEntry> recentHistory = historyPort
+                .map(port -> port.loadRecent(customerId, request.sessionId(), MAX_HISTORY_TURNS))
+                .orElse(List.of());
+        ChatIntent intent = intentClassifier.classify(request.message(), recentHistory);
+        ChatIntentHandler handler = intentHandlers.get(intent);
+        if (handler != null) {
+            ChatTurnResult turnResult = handler.handle(
+                    new ChatIntentContext(customerId, request, intent, recentHistory)
+            );
+            String handlerReply = sanitizeReply(nullToEmpty(turnResult.replyText()));
+            if (handlerReply.isEmpty()) {
+                throw new IllegalStateException("Handler trả về nội dung chat rỗng");
+            }
+            ChatMessageResponse response = new ChatMessageResponse(
+                    UUID.randomUUID().toString(),
+                    request.sessionId(),
+                    ChatMode.AI,
+                    "BOT",
+                    "Trợ lý AI UrbanMart",
+                    turnResult.type() == null ? ChatResponseType.TEXT : turnResult.type(),
+                    handlerReply,
+                    turnResult.suggestedProducts(),
+                    turnResult.suggestedRecipes(),
+                    turnResult.comparisonTable(),
+                    turnResult.suggestedVouchers(),
+                    turnResult.suggestedOrders(),
+                    turnResult.quickReplies().isEmpty() ? QUICK_REPLIES : turnResult.quickReplies(),
+                    OffsetDateTime.now(ZoneOffset.UTC)
+            );
+            historyPort.ifPresent(port -> port.recordTurn(
+                    customerId,
+                    request.branchId(),
+                    request.sessionId(),
+                    request.message(),
+                    response
+            ));
+            return response;
         }
 
         List<ProductCandidate> productCandidates = loadProductCandidates(request);
@@ -185,19 +252,30 @@ public class ChatAssistantService {
             replyText = "Dưới đây là một số sản phẩm còn hàng phù hợp với từ khóa bạn tìm.";
         }
 
-        return new ChatMessageResponse(
+        ChatMessageResponse response = new ChatMessageResponse(
                 UUID.randomUUID().toString(),
                 request.sessionId(),
                 ChatMode.AI,
                 "BOT",
                 "Trợ lý AI UrbanMart",
-                replyText,
                 responseType(!selectedProducts.isEmpty(), !selectedVouchers.isEmpty()),
+                replyText,
                 selectedProducts,
+                List.of(),
+                null,
                 selectedVouchers,
+                List.of(),
                 QUICK_REPLIES,
                 OffsetDateTime.now(ZoneOffset.UTC)
         );
+        historyPort.ifPresent(port -> port.recordTurn(
+                customerId,
+                request.branchId(),
+                request.sessionId(),
+                request.message(),
+                response
+        ));
+        return response;
     }
 
     static List<UUID> filterModelIds(
@@ -223,17 +301,21 @@ public class ChatAssistantService {
     }
 
     static String sanitizeReply(String reply) {
-        String sanitized = reply.replaceAll("\\p{Cntrl}", " ").trim();
+        String sanitized = reply
+                .replace("\r\n", "\n")
+                .replace('\r', '\n')
+                .replaceAll("[\\p{Cntrl}&&[^\\n]]", " ")
+                .trim();
         return sanitized.length() <= MAX_REPLY_LENGTH
                 ? sanitized
                 : sanitized.substring(0, MAX_REPLY_LENGTH);
     }
 
-    static String responseType(boolean hasProducts, boolean hasVouchers) {
+    static ChatResponseType responseType(boolean hasProducts, boolean hasVouchers) {
         if (hasProducts) {
-            return "RECOMMEND_PRODUCTS";
+            return ChatResponseType.PRODUCT_LIST;
         }
-        return hasVouchers ? "RECOMMEND_VOUCHERS" : "TEXT_ONLY";
+        return hasVouchers ? ChatResponseType.VOUCHER_LIST : ChatResponseType.TEXT;
     }
 
     static List<String> extractDirectProductSearchTerms(String message) {
@@ -462,7 +544,11 @@ public class ChatAssistantService {
                                 product.getImageUrl(),
                                 product.getUnit(),
                                 availableQuantities.get(product.getId()),
-                                true
+                                true,
+                                ChatMessageResponse.SuggestedProduct.computeBadgeText(
+                                        product.getBasePrice(),
+                                        product.getDisplayPrice()
+                                )
                         ),
                         buildSearchableText(product)
                 ))

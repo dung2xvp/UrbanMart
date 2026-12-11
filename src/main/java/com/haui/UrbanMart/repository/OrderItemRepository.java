@@ -16,6 +16,8 @@ import java.util.UUID;
 public interface OrderItemRepository extends JpaRepository<OrderItem, UUID> {
     List<OrderItem> findAllByOrder_IdOrderByProduct_IdAsc(UUID orderId);
 
+    int countByOrder_Id(UUID orderId);
+
     boolean existsByOrder_IdAndProduct_Id(UUID orderId, UUID productId);
 
     @Query("""

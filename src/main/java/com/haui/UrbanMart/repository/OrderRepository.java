@@ -38,6 +38,9 @@ public interface OrderRepository extends JpaRepository<Order, UUID> {
     @EntityGraph(attributePaths = {"branch"})
     Optional<Order> findByIdAndCustomer_Id(UUID orderId, UUID customerId);
 
+    @EntityGraph(attributePaths = {"branch"})
+    Optional<Order> findByOrderCodeIgnoreCaseAndCustomer_Id(String orderCode, UUID customerId);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("""
             SELECT orderRow

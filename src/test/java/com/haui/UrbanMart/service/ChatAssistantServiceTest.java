@@ -1,9 +1,16 @@
 package com.haui.UrbanMart.service;
 
 import com.haui.UrbanMart.dto.ChatMode;
+import com.haui.UrbanMart.dto.ChatResponseType;
 import com.haui.UrbanMart.dto.request.ChatRequest;
 import com.haui.UrbanMart.dto.response.ChatMessageResponse;
 import com.haui.UrbanMart.repository.BranchInventoryRepository;
+import com.haui.UrbanMart.service.chat.ChatHistoryEntry;
+import com.haui.UrbanMart.service.chat.ChatHistoryPort;
+import com.haui.UrbanMart.service.chat.ChatIntent;
+import com.haui.UrbanMart.service.chat.ChatIntentClassifier;
+import com.haui.UrbanMart.service.chat.ChatIntentHandler;
+import com.haui.UrbanMart.service.chat.ChatTurnResult;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.data.domain.Page;
@@ -11,6 +18,7 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -18,8 +26,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.RETURNS_SELF;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -81,8 +91,16 @@ class ChatAssistantServiceTest {
     }
 
     @Test
+    void replyTextPreservesMarkdownNewlinesAndStripsOtherControlCharacters() {
+        assertEquals(
+                "**Gợi ý**\n- Sản phẩm A",
+                ChatAssistantService.sanitizeReply("**Gợi ý**\r\n-\tSản phẩm A")
+        );
+    }
+
+    @Test
     void voucherOnlyReplyUsesVoucherRecommendationType() {
-        assertEquals("RECOMMEND_VOUCHERS", ChatAssistantService.responseType(false, true));
+        assertEquals(ChatResponseType.VOUCHER_LIST, ChatAssistantService.responseType(false, true));
     }
 
     @Test
@@ -271,13 +289,19 @@ class ChatAssistantServiceTest {
         when(voucherService.getPublicVouchers(any(), anyBoolean(), any(), any(), any()))
                 .thenReturn(Page.empty());
 
+        ChatIntentClassifier intentClassifier = mock(ChatIntentClassifier.class);
+        when(intentClassifier.classify(any(), any())).thenReturn(ChatIntent.GENERAL);
+
         ChatAssistantService service = new ChatAssistantService(
                 builder,
                 new ObjectMapper(),
                 productService,
                 branchInventoryRepository,
                 voucherService,
-                orderService
+                orderService,
+                intentClassifier,
+                List.of(),
+                Optional.empty()
         );
         ChatMessageResponse response = service.send(
                 customerId,
@@ -285,9 +309,60 @@ class ChatAssistantServiceTest {
         );
 
         assertTrue(response.suggestedProducts().isEmpty());
-        assertEquals("TEXT_ONLY", response.type());
+        assertEquals(ChatResponseType.TEXT, response.type());
         verifyNoInteractions(productService);
         verifyNoInteractions(branchInventoryRepository);
+    }
+
+    @Test
+    void delegatesToMatchingIntentHandlerAndRecordsHistory() {
+        ChatClient.Builder builder = mock(ChatClient.Builder.class);
+        when(builder.build()).thenReturn(mock(ChatClient.class));
+        ChatIntentClassifier intentClassifier = mock(ChatIntentClassifier.class);
+        ChatIntentHandler policyHandler = mock(ChatIntentHandler.class);
+        ChatHistoryPort historyPort = mock(ChatHistoryPort.class);
+
+        UUID customerId = UUID.randomUUID();
+        UUID branchId = UUID.randomUUID();
+        List<ChatHistoryEntry> recent = List.of(
+                new ChatHistoryEntry("USER", "Xin chào", ChatResponseType.TEXT)
+        );
+        when(historyPort.loadRecent(customerId, "sess-2", 6)).thenReturn(recent);
+        when(intentClassifier.classify("Chi nhánh mở cửa mấy giờ?", recent))
+                .thenReturn(ChatIntent.BRANCH_POLICY);
+        when(policyHandler.supportedIntents()).thenReturn(Set.of(ChatIntent.BRANCH_POLICY));
+        when(policyHandler.handle(any())).thenReturn(new ChatTurnResult(
+                ChatResponseType.BRANCH_POLICY,
+                "**Giờ mở cửa:** 07:00 - 22:00",
+                List.of(),
+                List.of(),
+                null,
+                List.of(),
+                List.of(),
+                List.of("Xem phí giao hàng")
+        ));
+
+        ChatAssistantService service = new ChatAssistantService(
+                builder,
+                new ObjectMapper(),
+                mock(ProductService.class),
+                mock(BranchInventoryRepository.class),
+                mock(VoucherService.class),
+                mock(OrderService.class),
+                intentClassifier,
+                List.of(policyHandler),
+                Optional.of(historyPort)
+        );
+
+        ChatMessageResponse response = service.send(
+                customerId,
+                new ChatRequest(ChatMode.AI, "sess-2", "Chi nhánh mở cửa mấy giờ?", branchId, null, null)
+        );
+
+        assertEquals(ChatResponseType.BRANCH_POLICY, response.type());
+        assertEquals("**Giờ mở cửa:** 07:00 - 22:00", response.replyText());
+        assertEquals(List.of("Xem phí giao hàng"), response.quickReplies());
+        verify(historyPort).recordTurn(eq(customerId), eq(branchId), eq("sess-2"), eq("Chi nhánh mở cửa mấy giờ?"), eq(response));
     }
 
     private ChatAssistantService.ProductCandidate candidate(
@@ -298,7 +373,7 @@ class ChatAssistantServiceTest {
     ) {
         return new ChatAssistantService.ProductCandidate(
                 new ChatMessageResponse.SuggestedProduct(
-                        id, sku, name, null, null, null, "Hộp", 5, true
+                        id, sku, name, null, null, null, "Hộp", 5, true, null
                 ),
                 searchableText
         );

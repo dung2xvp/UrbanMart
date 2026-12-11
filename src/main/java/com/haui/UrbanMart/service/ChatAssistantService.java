@@ -39,6 +39,7 @@ import java.util.stream.Collectors;
 public class ChatAssistantService {
 
     private static final int MAX_PRODUCT_CANDIDATES = 30;
+    private static final int MAX_SQL_CANDIDATES_PER_TERM = 100;
     private static final int MAX_VOUCHER_CANDIDATES = 20;
     private static final int MAX_PRODUCT_SUGGESTIONS = 5;
     private static final int MAX_VOUCHER_SUGGESTIONS = 3;
@@ -77,8 +78,9 @@ public class ChatAssistantService {
             Trả lời bằng tiếng Việt, ngắn gọn, chỉ trả JSON
             đúng cấu trúc:
             {"replyText":"...","productIds":["UUID"],"voucherIds":["UUID"]}.
-            Mảng ID phải luôn có, tối đa 5 sản phẩm và 3 voucher. Nếu không phù hợp, trả
-            mảng rỗng. Không thêm Markdown hay nội dung ngoài JSON.
+            Mảng ID phải luôn có, tối đa 5 sản phẩm và 3 voucher. Nếu danh sách sản phẩm
+            rỗng, hãy mời khách hàng nêu rõ tên sản phẩm hoặc món cần mua. Nếu không phù
+            hợp, trả mảng rỗng. Không thêm Markdown hay nội dung ngoài JSON.
             """;
 
     private static final List<String> QUICK_REPLIES = List.of(
@@ -152,9 +154,11 @@ public class ChatAssistantService {
                 productIds,
                 MAX_PRODUCT_SUGGESTIONS
         );
+        List<String> accentedSearchTerms = extractAccentedProductSearchTerms(request.message());
         List<String> directSearchTerms = extractDirectProductSearchTerms(request.message());
         List<UUID> directProductIds = selectDirectProductMatches(
                 productCandidates,
+                accentedSearchTerms,
                 directSearchTerms
         );
         if (!directProductIds.isEmpty()) {
@@ -233,17 +237,25 @@ public class ChatAssistantService {
     }
 
     static List<String> extractDirectProductSearchTerms(String message) {
+        return extractAccentedProductSearchTerms(message).stream()
+                .map(ChatAssistantService::normalizeVietnamese)
+                .distinct()
+                .toList();
+    }
+
+    static List<String> extractAccentedProductSearchTerms(String message) {
         Set<String> seen = new HashSet<>();
         List<String> terms = new ArrayList<>();
-        for (String token : normalizeVietnamese(message)
+        for (String token : message.toLowerCase(Locale.ROOT)
                 .replaceAll("[^\\p{L}\\p{N}]+", " ")
                 .trim()
                 .split("\\s+")) {
-            if (token.isBlank()
-                    || token.length() == 1
-                    || token.matches("\\d+")
-                    || NORMALIZED_PRODUCT_SEARCH_STOP_WORDS.contains(token)
-                    || !seen.add(token)) {
+            String normalized = normalizeVietnamese(token);
+            if (normalized.isBlank()
+                    || normalized.length() == 1
+                    || normalized.matches("\\d+")
+                    || NORMALIZED_PRODUCT_SEARCH_STOP_WORDS.contains(normalized)
+                    || !seen.add(normalized)) {
                 continue;
             }
             terms.add(token);
@@ -258,13 +270,91 @@ public class ChatAssistantService {
             List<ProductCandidate> products,
             List<String> searchTerms
     ) {
-        return products.stream()
-                .filter(product -> searchTerms.stream().anyMatch(
-                        normalizeVietnamese(product.searchableText())::contains
-                ))
+        return selectDirectProductMatches(products, List.of(), searchTerms);
+    }
+
+    static List<UUID> selectDirectProductMatches(
+            List<ProductCandidate> products,
+            List<String> accentedTerms,
+            List<String> normalizedTerms
+    ) {
+        List<ProductCandidate> ranked = rankCandidates(products, accentedTerms, normalizedTerms);
+        return ranked.stream()
                 .limit(MAX_PRODUCT_SUGGESTIONS)
                 .map(product -> product.product().id())
                 .toList();
+    }
+
+    static List<ProductCandidate> rankCandidates(
+            List<ProductCandidate> products,
+            List<String> accentedTerms,
+            List<String> normalizedTerms
+    ) {
+        if (!accentedTerms.isEmpty()) {
+            List<ProductCandidate> accentedMatches = matchAndSort(products, accentedTerms, false);
+            if (!accentedMatches.isEmpty()) {
+                return accentedMatches;
+            }
+        }
+        if (normalizedTerms.isEmpty()) {
+            return List.of();
+        }
+        return matchAndSort(products, normalizedTerms, true);
+    }
+
+    private static List<ProductCandidate> matchAndSort(
+            List<ProductCandidate> products,
+            List<String> terms,
+            boolean normalizeText
+    ) {
+        record ScoredCandidate(ProductCandidate candidate, int matchedTerms, int nameMatches) {
+        }
+        List<ScoredCandidate> scored = new ArrayList<>();
+        for (ProductCandidate candidate : products) {
+            Set<String> allTokens = tokenize(
+                    normalizeText
+                            ? normalizeVietnamese(candidate.searchableText())
+                            : candidate.searchableText().toLowerCase(Locale.ROOT)
+            );
+            Set<String> nameTokens = tokenize(
+                    normalizeText
+                            ? normalizeVietnamese(nullToEmpty(candidate.product().name()))
+                            : nullToEmpty(candidate.product().name()).toLowerCase(Locale.ROOT)
+            );
+            int matched = 0;
+            int nameMatched = 0;
+            for (String term : terms) {
+                String target = normalizeText ? normalizeVietnamese(term) : term.toLowerCase(Locale.ROOT);
+                if (allTokens.contains(target)) {
+                    matched++;
+                    if (nameTokens.contains(target)) {
+                        nameMatched++;
+                    }
+                }
+            }
+            if (matched > 0) {
+                scored.add(new ScoredCandidate(candidate, matched, nameMatched));
+            }
+        }
+        return scored.stream()
+                .sorted(java.util.Comparator.comparingInt(ScoredCandidate::matchedTerms).reversed()
+                        .thenComparing(java.util.Comparator.comparingInt(ScoredCandidate::nameMatches).reversed())
+                        .thenComparing(s -> nullToEmpty(s.candidate().product().name()), String.CASE_INSENSITIVE_ORDER))
+                .map(ScoredCandidate::candidate)
+                .toList();
+    }
+
+    private static Set<String> tokenize(String text) {
+        if (text == null || text.isBlank()) {
+            return Set.of();
+        }
+        Set<String> tokens = new HashSet<>();
+        for (String token : text.replaceAll("[^\\p{L}\\p{N}]+", " ").trim().split("\\s+")) {
+            if (!token.isBlank()) {
+                tokens.add(token);
+            }
+        }
+        return tokens;
     }
 
     static ModelResponse createCatalogFallback(
@@ -273,6 +363,7 @@ public class ChatAssistantService {
     ) {
         List<UUID> matchingProductIds = selectDirectProductMatches(
                 products,
+                extractAccentedProductSearchTerms(message),
                 extractDirectProductSearchTerms(message)
         );
         if (matchingProductIds.isEmpty()) {
@@ -292,25 +383,48 @@ public class ChatAssistantService {
         UUID categoryId = request.context() == null
                 ? null
                 : request.context().categoryId();
+        List<String> accentedTerms = extractAccentedProductSearchTerms(request.message());
         List<String> directSearchTerms = extractDirectProductSearchTerms(request.message());
         Map<UUID, ProductResponse> productsById = new LinkedHashMap<>();
-        List<String> queries = directSearchTerms.isEmpty()
-                ? Collections.singletonList(null)
-                : directSearchTerms;
-        searchProductCatalog(request.branchId(), categoryId, queries, productsById);
 
-        if (productsById.isEmpty() && !directSearchTerms.isEmpty()) {
+        if (!directSearchTerms.isEmpty()) {
+            searchProductCatalog(request.branchId(), categoryId, accentedTerms, productsById);
+            List<ProductCandidate> directCandidates = toAvailableCandidates(request.branchId(), productsById);
+            List<ProductCandidate> rankedDirect = rankCandidates(directCandidates, accentedTerms, directSearchTerms);
+            if (!rankedDirect.isEmpty()) {
+                return rankedDirect.stream().limit(MAX_PRODUCT_CANDIDATES).toList();
+            }
+            productsById.clear();
             List<String> semanticTerms = extractSemanticSearchTerms(request.message());
-            searchProductCatalog(
-                    request.branchId(),
-                    categoryId,
-                    semanticTerms,
-                    productsById
-            );
+            if (!semanticTerms.isEmpty()) {
+                searchProductCatalog(request.branchId(), categoryId, semanticTerms, productsById);
+            }
+            return toAvailableCandidates(request.branchId(), productsById).stream()
+                    .limit(MAX_PRODUCT_CANDIDATES)
+                    .toList();
         }
-        if (productsById.isEmpty() && categoryId == null) {
+
+        if (categoryId != null) {
+            searchProductCatalog(request.branchId(), categoryId, Collections.singletonList(null), productsById);
+            return toAvailableCandidates(request.branchId(), productsById).stream()
+                    .limit(MAX_PRODUCT_CANDIDATES)
+                    .toList();
+        }
+
+        List<String> semanticTerms = extractSemanticSearchTerms(request.message());
+        if (semanticTerms.isEmpty()) {
             return List.of();
         }
+        searchProductCatalog(request.branchId(), null, semanticTerms, productsById);
+        return toAvailableCandidates(request.branchId(), productsById).stream()
+                .limit(MAX_PRODUCT_CANDIDATES)
+                .toList();
+    }
+
+    private List<ProductCandidate> toAvailableCandidates(
+            UUID branchId,
+            Map<UUID, ProductResponse> productsById
+    ) {
         List<ProductResponse> products = List.copyOf(productsById.values());
         if (products.isEmpty()) {
             return List.of();
@@ -321,7 +435,7 @@ public class ChatAssistantService {
                 .collect(Collectors.toSet());
         Map<UUID, Integer> availableQuantities =
                 branchInventoryRepository.findAllByBranchIdAndProduct_IdIn(
-                                request.branchId(),
+                                branchId,
                                 productIds
                         ).stream()
                         .collect(Collectors.toMap(
@@ -372,13 +486,10 @@ public class ChatAssistantService {
                     null,
                     true,
                     ProductListSort.NAME_ASC,
-                    PageRequest.of(0, MAX_PRODUCT_CANDIDATES)
+                    PageRequest.of(0, MAX_SQL_CANDIDATES_PER_TERM)
             ).getContent();
             for (ProductResponse product : results) {
                 productsById.putIfAbsent(product.getId(), product);
-                if (productsById.size() == MAX_PRODUCT_CANDIDATES) {
-                    return;
-                }
             }
         }
     }
@@ -387,6 +498,7 @@ public class ChatAssistantService {
         ModelSearchTerms extracted;
         try {
             extracted = chatClient.prompt()
+                    .advisors(spec -> spec.param(AiCallLoggingAdvisor.FEATURE_PARAM, "chat"))
                     .system(PRODUCT_SEARCH_PROMPT)
                     .user(message)
                     .options(GoogleGenAiChatOptions.builder().maxOutputTokens(128))
@@ -503,6 +615,7 @@ public class ChatAssistantService {
         context.put("vouchers", vouchers);
         try {
             ModelResponse generated = chatClient.prompt()
+                    .advisors(spec -> spec.param(AiCallLoggingAdvisor.FEATURE_PARAM, "chat"))
                     .system(SYSTEM_PROMPT)
                     .user(objectMapper.writeValueAsString(context))
                     .options(GoogleGenAiChatOptions.builder().maxOutputTokens(1024))

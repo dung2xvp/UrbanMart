@@ -6,6 +6,7 @@ import com.haui.UrbanMart.entity.Recipe;
 import com.haui.UrbanMart.entity.RecipeIngredient;
 import com.haui.UrbanMart.exception.ConflictException;
 import com.haui.UrbanMart.repository.RecipeRepository;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.stereotype.Service;
 
@@ -18,6 +19,7 @@ import java.util.Set;
 import java.util.UUID;
 
 @Service
+@Slf4j
 public class RecipeAiSuggestionService {
 
     private static final int MAX_CANDIDATES = 5;
@@ -57,9 +59,16 @@ public class RecipeAiSuggestionService {
         }
 
         long indexedRecipes = knowledgeService.countIndexedRecipes();
-        if (indexedRecipes != activeRecipes) {
+        if (indexedRecipes == 0) {
             throw new ConflictException(
                     "Kho công thức AI chưa đồng bộ. Quản trị viên cần lập chỉ mục lại công thức"
+            );
+        }
+        if (indexedRecipes != activeRecipes) {
+            log.warn(
+                    "Kho công thức AI đồng bộ một phần: indexed={}, active={}",
+                    indexedRecipes,
+                    activeRecipes
             );
         }
 
@@ -70,6 +79,7 @@ public class RecipeAiSuggestionService {
         }
 
         ModelResponse generated = chatClient.prompt()
+                .advisors(spec -> spec.param(AiCallLoggingAdvisor.FEATURE_PARAM, "recipe"))
                 .system(SYSTEM_PROMPT)
                 .user(buildUserPrompt(query, candidates))
                 .call()

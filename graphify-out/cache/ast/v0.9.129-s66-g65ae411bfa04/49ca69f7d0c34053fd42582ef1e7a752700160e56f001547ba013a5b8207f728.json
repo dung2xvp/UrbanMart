@@ -1,0 +1,1 @@
+{"nodes": [{"id": "$graphify-root$_db_migrations_v1_extensions_and_enums_sql", "label": "V1__extensions_and_enums.sql", "file_type": "code", "source_file": "db/migrations/V1__extensions_and_enums.sql", "source_location": null}], "edges": []}

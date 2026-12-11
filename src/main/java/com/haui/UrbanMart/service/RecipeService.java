@@ -11,6 +11,7 @@ import com.haui.UrbanMart.entity.ProductStatus;
 import com.haui.UrbanMart.entity.Recipe;
 import com.haui.UrbanMart.entity.RecipeCategory;
 import com.haui.UrbanMart.entity.RecipeIngredient;
+import com.haui.UrbanMart.event.RecipeIndexRequestedEvent;
 import com.haui.UrbanMart.exception.BadRequestException;
 import com.haui.UrbanMart.exception.ConflictException;
 import com.haui.UrbanMart.exception.ResourceNotFoundException;
@@ -19,6 +20,7 @@ import com.haui.UrbanMart.repository.BranchRepository;
 import com.haui.UrbanMart.repository.ProductRepository;
 import com.haui.UrbanMart.repository.RecipeRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -52,6 +54,7 @@ public class RecipeService {
     private final BranchInventoryRepository branchInventoryRepository;
     private final ProductPricingService productPricingService;
     private final RecipeKnowledgeService recipeKnowledgeService;
+    private final ApplicationEventPublisher eventPublisher;
 
     // ------------------------------------------------------------------ admin
 
@@ -81,7 +84,7 @@ public class RecipeService {
         addIngredients(recipe, request.ingredients(), products);
         Recipe saved = recipeRepository.save(recipe);
         recipeRepository.flush();
-        recipeKnowledgeService.indexRecipe(findWithIngredients(saved.getId()));
+        eventPublisher.publishEvent(new RecipeIndexRequestedEvent(saved.getId()));
         return toAdminResponse(saved, true);
     }
 
@@ -99,7 +102,7 @@ public class RecipeService {
         addIngredients(recipe, request.ingredients(), products);
         Recipe saved = recipeRepository.save(recipe);
         recipeRepository.flush();
-        recipeKnowledgeService.indexRecipe(findWithIngredients(saved.getId()));
+        eventPublisher.publishEvent(new RecipeIndexRequestedEvent(saved.getId()));
         return toAdminResponse(saved, true);
     }
 

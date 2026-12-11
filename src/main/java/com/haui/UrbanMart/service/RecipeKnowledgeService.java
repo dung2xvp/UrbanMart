@@ -3,6 +3,7 @@ package com.haui.UrbanMart.service;
 import com.haui.UrbanMart.entity.Recipe;
 import com.haui.UrbanMart.entity.RecipeIngredient;
 import com.haui.UrbanMart.repository.RecipeRepository;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.embedding.EmbeddingModel;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -14,6 +15,7 @@ import java.util.List;
 import java.util.UUID;
 
 @Service
+@Slf4j
 public class RecipeKnowledgeService {
 
     static final int EMBEDDING_DIMENSIONS = 768;
@@ -50,7 +52,7 @@ public class RecipeKnowledgeService {
             return;
         }
         String content = toContent(recipe);
-        float[] vector = requireDimensions(embeddingModel.embed(content));
+        float[] vector = requireDimensions(embedSingle(content));
         jdbcTemplate.update(UPSERT_SQL, recipe.getId(), content, toPgVector(vector));
     }
 
@@ -62,7 +64,7 @@ public class RecipeKnowledgeService {
         for (int start = 0; start < recipes.size(); start += EMBEDDING_BATCH_SIZE) {
             int end = Math.min(start + EMBEDDING_BATCH_SIZE, recipes.size());
             List<String> batchContent = contents.subList(start, end);
-            List<float[]> vectors = embeddingModel.embed(batchContent);
+            List<float[]> vectors = embedBatch(batchContent);
             if (vectors.size() != batchContent.size()) {
                 throw new IllegalStateException("Gemini trả về số embedding không khớp dữ liệu");
             }
@@ -99,7 +101,7 @@ public class RecipeKnowledgeService {
     }
 
     public List<RecipeEmbeddingCandidate> search(String query, int limit) {
-        float[] vector = requireDimensions(embeddingModel.embed(query));
+        float[] vector = requireDimensions(embedSingle(query));
         String pgVector = toPgVector(vector);
         return jdbcTemplate.query("""
                 SELECT embedding.recipe_id,
@@ -169,6 +171,47 @@ public class RecipeKnowledgeService {
             value.append(Float.toString(component));
         }
         return value.append(']').toString();
+    }
+
+    private float[] embedSingle(String text) {
+        long startNanos = System.nanoTime();
+        try {
+            float[] vector = embeddingModel.embed(text);
+            long latencyMs = (System.nanoTime() - startNanos) / 1_000_000L;
+            log.info("AI call feature=embedding batchSize=1 latencyMs={} status=ok", latencyMs);
+            return vector;
+        } catch (RuntimeException exception) {
+            long latencyMs = (System.nanoTime() - startNanos) / 1_000_000L;
+            log.warn(
+                    "AI call feature=embedding batchSize=1 latencyMs={} status=error error={}",
+                    latencyMs,
+                    exception.getClass().getSimpleName()
+            );
+            throw exception;
+        }
+    }
+
+    private List<float[]> embedBatch(List<String> texts) {
+        long startNanos = System.nanoTime();
+        try {
+            List<float[]> vectors = embeddingModel.embed(texts);
+            long latencyMs = (System.nanoTime() - startNanos) / 1_000_000L;
+            log.info(
+                    "AI call feature=embedding batchSize={} latencyMs={} status=ok",
+                    texts.size(),
+                    latencyMs
+            );
+            return vectors;
+        } catch (RuntimeException exception) {
+            long latencyMs = (System.nanoTime() - startNanos) / 1_000_000L;
+            log.warn(
+                    "AI call feature=embedding batchSize={} latencyMs={} status=error error={}",
+                    texts.size(),
+                    latencyMs,
+                    exception.getClass().getSimpleName()
+            );
+            throw exception;
+        }
     }
 
     private static float[] requireDimensions(float[] vector) {

@@ -1,13 +1,27 @@
 package com.haui.UrbanMart.service;
 
+import com.haui.UrbanMart.dto.ChatMode;
+import com.haui.UrbanMart.dto.request.ChatRequest;
 import com.haui.UrbanMart.dto.response.ChatMessageResponse;
+import com.haui.UrbanMart.repository.BranchInventoryRepository;
 import org.junit.jupiter.api.Test;
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.data.domain.Page;
+import tools.jackson.databind.ObjectMapper;
 
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.Mockito.RETURNS_SELF;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 class ChatAssistantServiceTest {
 
@@ -174,6 +188,106 @@ class ChatAssistantServiceTest {
                         List.of("sua")
                 )
         );
+    }
+
+    @Test
+    void wholeWordMatchingRejectsSubstringCollisionsLikeBotAndCombo() {
+        UUID beefId = UUID.randomUUID();
+        UUID flourId = UUID.randomUUID();
+        UUID comboId = UUID.randomUUID();
+        List<ChatAssistantService.ProductCandidate> candidates = List.of(
+                candidate(flourId, "SKU-1", "Bột mì đa dụng", "bột mì đa dụng"),
+                candidate(comboId, "SKU-2", "Combo ăn vặt", "combo ăn vặt"),
+                candidate(beefId, "SKU-3", "Thịt bò Úc", "thịt bò úc")
+        );
+
+        assertEquals(
+                List.of(beefId),
+                ChatAssistantService.selectDirectProductMatches(candidates, List.of("bo"))
+        );
+    }
+
+    @Test
+    void rankingPrefersMoreMatchedTermsThenNameMatchesOverDescription() {
+        UUID descOnlyId = UUID.randomUUID();
+        UUID oneNameTermId = UUID.randomUUID();
+        UUID twoNameTermsId = UUID.randomUUID();
+        List<ChatAssistantService.ProductCandidate> candidates = List.of(
+                candidate(descOnlyId, "SKU-1", "Nước dùng cô đặc", "nước dùng cô đặc nấu lẩu"),
+                candidate(oneNameTermId, "SKU-2", "Nồi lẩu mini", "nồi lẩu mini"),
+                candidate(twoNameTermsId, "SKU-3", "Gói gia vị lẩu Thái", "gói gia vị lẩu thái")
+        );
+
+        assertEquals(
+                List.of(twoNameTermsId, oneNameTermId, descOnlyId),
+                ChatAssistantService.selectDirectProductMatches(candidates, List.of("lau", "thai"))
+        );
+    }
+
+    @Test
+    void accentedMatchPrefersBeefOverButterWhenBothExist() {
+        UUID beefId = UUID.randomUUID();
+        UUID butterId = UUID.randomUUID();
+        List<ChatAssistantService.ProductCandidate> candidates = List.of(
+                candidate(butterId, "SKU-1", "Bơ lạt Anchor", "bơ lạt anchor"),
+                candidate(beefId, "SKU-2", "Thịt bò Úc", "thịt bò úc")
+        );
+
+        List<UUID> matches = ChatAssistantService.selectDirectProductMatches(
+                candidates,
+                ChatAssistantService.extractAccentedProductSearchTerms("Tìm bò tươi"),
+                ChatAssistantService.extractDirectProductSearchTerms("Tìm bò tươi")
+        );
+
+        assertEquals(List.of(beefId), matches);
+    }
+
+    @Test
+    void stopWordOnlyMessageWithoutCategoryDoesNotFetchAlphabeticalCatalog() {
+        ChatClient.Builder builder = mock(ChatClient.Builder.class);
+        ChatClient chatClient = mock(ChatClient.class);
+        ChatClient.ChatClientRequestSpec requestSpec = mock(ChatClient.ChatClientRequestSpec.class, RETURNS_SELF);
+        ChatClient.CallResponseSpec callSpec = mock(ChatClient.CallResponseSpec.class);
+        when(builder.build()).thenReturn(chatClient);
+        when(chatClient.prompt()).thenReturn(requestSpec);
+        when(requestSpec.call()).thenReturn(callSpec);
+        when(callSpec.entity(ChatAssistantService.ModelSearchTerms.class))
+                .thenReturn(new ChatAssistantService.ModelSearchTerms(List.of()));
+        when(callSpec.entity(ChatAssistantService.ModelResponse.class))
+                .thenReturn(new ChatAssistantService.ModelResponse(
+                        "Bạn muốn mua loại sản phẩm nào?",
+                        List.of(),
+                        List.of()
+                ));
+
+        ProductService productService = mock(ProductService.class);
+        BranchInventoryRepository branchInventoryRepository = mock(BranchInventoryRepository.class);
+        VoucherService voucherService = mock(VoucherService.class);
+        OrderService orderService = mock(OrderService.class);
+        UUID customerId = UUID.randomUUID();
+        UUID branchId = UUID.randomUUID();
+        when(orderService.getCartVoucherContext(customerId, branchId))
+                .thenReturn(new OrderService.CartVoucherContext(false, BigDecimal.ZERO, java.util.Map.of()));
+        when(voucherService.getPublicVouchers(any(), anyBoolean(), any(), any(), any()))
+                .thenReturn(Page.empty());
+
+        ChatAssistantService service = new ChatAssistantService(
+                builder,
+                new ObjectMapper(),
+                productService,
+                branchInventoryRepository,
+                voucherService,
+                orderService
+        );
+        ChatMessageResponse response = service.send(
+                customerId,
+                new ChatRequest(ChatMode.AI, "sess-1", "Gợi ý sản phẩm cho tôi", branchId, null, null)
+        );
+
+        assertTrue(response.suggestedProducts().isEmpty());
+        assertEquals("TEXT_ONLY", response.type());
+        verifyNoInteractions(productService);
+        verifyNoInteractions(branchInventoryRepository);
     }
 
     private ChatAssistantService.ProductCandidate candidate(

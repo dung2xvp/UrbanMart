@@ -1,0 +1,1 @@
+{"nodes": [{"id": "$graphify-root$_db_seed_seed_sample_data_sql", "label": "seed-sample-data.sql", "file_type": "code", "source_file": "db/seed/seed-sample-data.sql", "source_location": null}], "edges": []}

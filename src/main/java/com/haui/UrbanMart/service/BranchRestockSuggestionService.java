@@ -2,15 +2,13 @@ package com.haui.UrbanMart.service;
 
 import com.haui.UrbanMart.dto.response.BranchRestockSuggestionResponse;
 import com.haui.UrbanMart.dto.response.BranchRestockSuggestionResponse.Suggestion;
-import com.haui.UrbanMart.exception.AiResponseException;
 import com.haui.UrbanMart.repository.BranchRepository;
 import com.haui.UrbanMart.repository.StockForecastRepository;
-import com.haui.UrbanMart.repository.StockForecastRepository.StockForecastRow;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.google.genai.GoogleGenAiChatOptions;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
-import tools.jackson.core.JacksonException;
 
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
@@ -23,6 +21,7 @@ import java.util.Set;
 import java.util.UUID;
 
 @Service
+@Slf4j
 public class BranchRestockSuggestionService {
 
     private static final int MAX_AI_SUGGESTIONS = 30;
@@ -133,20 +132,22 @@ public class BranchRestockSuggestionService {
         AiResponse response;
         try {
             response = chatClient.prompt()
+                    .advisors(spec -> spec.param(AiCallLoggingAdvisor.FEATURE_PARAM, "restock"))
                     .system(SYSTEM_PROMPT)
                     .user(buildUserPrompt(candidates))
                     .options(GoogleGenAiChatOptions.builder().maxOutputTokens(2048))
                     .call()
                     .entity(AiResponse.class);
-        } catch (JacksonException exception) {
-            throw new AiResponseException(
-                    "AI không trả về dữ liệu xếp hạng đề xuất nhập hàng hợp lệ"
+        } catch (RuntimeException exception) {
+            log.warn(
+                    "Gemini restock ranking failed, using deterministic order: {}",
+                    exception.getClass().getSimpleName()
             );
+            return applyAiRanking(candidates, List.of());
         }
         if (response == null || response.suggestions() == null) {
-            throw new AiResponseException(
-                    "AI không trả về danh sách xếp hạng đề xuất nhập hàng hợp lệ"
-            );
+            log.warn("Gemini returned empty restock ranking, using deterministic order");
+            return applyAiRanking(candidates, List.of());
         }
         return applyAiRanking(candidates, response.suggestions());
     }

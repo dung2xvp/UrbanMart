@@ -29,6 +29,7 @@ class ChatIntentClassifierTest {
         assertEquals(ChatIntent.ORDER_LOOKUP, classifier.classify("Kiểm tra UM-20261211-089", List.of()));
         assertEquals(ChatIntent.BRANCH_POLICY, classifier.classify("Chi nhánh này mở cửa đến mấy giờ tối?", List.of()));
         assertEquals(ChatIntent.BRANCH_POLICY, classifier.classify("Hàng giao bị dập nát thì đổi trả ra sao?", List.of()));
+        assertEquals(ChatIntent.GENERAL, classifier.classify("Xin chào, bạn giúp được gì cho tôi?", List.of()));
 
         verifyNoInteractions(chatClient);
     }

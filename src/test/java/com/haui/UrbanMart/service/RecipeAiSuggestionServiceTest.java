@@ -146,4 +146,58 @@ class RecipeAiSuggestionServiceTest {
         assertEquals(1, response.suggestions().size());
         assertEquals(recipeId, response.suggestions().getFirst().recipeId());
     }
+
+    @Test
+    void skipsIngredientWhenLinkedProductIsMissing() {
+        ChatClient.Builder builder = mock(ChatClient.Builder.class);
+        ChatClient chatClient = mock(ChatClient.class);
+        ChatClient.ChatClientRequestSpec requestSpec = mock(ChatClient.ChatClientRequestSpec.class, RETURNS_SELF);
+        ChatClient.CallResponseSpec callSpec = mock(ChatClient.CallResponseSpec.class);
+        when(builder.build()).thenReturn(chatClient);
+        when(chatClient.prompt()).thenReturn(requestSpec);
+        when(requestSpec.call()).thenReturn(callSpec);
+        UUID recipeId = UUID.randomUUID();
+        when(callSpec.entity(RecipeAiSuggestionService.ModelResponse.class))
+                .thenReturn(new RecipeAiSuggestionService.ModelResponse(
+                        List.of(new RecipeAiSuggestionService.ModelSuggestion(recipeId, "Phù hợp"))
+                ));
+
+        RecipeKnowledgeService knowledgeService = mock(RecipeKnowledgeService.class);
+        RecipeRepository recipeRepository = mock(RecipeRepository.class);
+        when(recipeRepository.countByActiveTrue()).thenReturn(1L);
+        when(knowledgeService.countIndexedRecipes()).thenReturn(1L);
+        when(knowledgeService.search(anyString(), anyInt())).thenReturn(List.of(
+                new RecipeKnowledgeService.RecipeEmbeddingCandidate(recipeId, "Bò kho", 0.1)
+        ));
+
+        com.haui.UrbanMart.entity.Product validProduct = new com.haui.UrbanMart.entity.Product();
+        validProduct.setId(UUID.randomUUID());
+        validProduct.setName("Thịt bò");
+        validProduct.setStatus(com.haui.UrbanMart.entity.ProductStatus.ACTIVE);
+
+        com.haui.UrbanMart.entity.RecipeIngredient validIng = new com.haui.UrbanMart.entity.RecipeIngredient();
+        validIng.setProduct(validProduct);
+        validIng.setQuantity(1);
+
+        com.haui.UrbanMart.entity.RecipeIngredient orphanedIng = new com.haui.UrbanMart.entity.RecipeIngredient();
+        orphanedIng.setProduct(null);
+        orphanedIng.setQuantity(1);
+
+        Recipe recipe = new Recipe();
+        recipe.setId(recipeId);
+        recipe.setName("Bò kho");
+        recipe.setCategory(RecipeCategory.SOUP);
+        recipe.setActive(true);
+        recipe.getIngredients().add(validIng);
+        recipe.getIngredients().add(orphanedIng);
+        when(recipeRepository.findWithIngredientsById(recipeId)).thenReturn(Optional.of(recipe));
+
+        RecipeAiSuggestionService service = new RecipeAiSuggestionService(
+                builder, knowledgeService, recipeRepository
+        );
+        RecipeAiSuggestionsResponse response = service.suggest("thịt bò");
+
+        assertEquals(1, response.suggestions().size());
+        assertEquals(1, response.suggestions().getFirst().ingredients().size());
+    }
 }

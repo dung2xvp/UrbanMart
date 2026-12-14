@@ -190,6 +190,32 @@ public class ChatAssistantService {
             ));
             return response;
         }
+        if (intent == ChatIntent.GENERAL) {
+            ChatMessageResponse response = new ChatMessageResponse(
+                    UUID.randomUUID().toString(),
+                    request.sessionId(),
+                    ChatMode.AI,
+                    "BOT",
+                    "Trợ lý AI UrbanMart",
+                    ChatResponseType.TEXT,
+                    "Xin chào! Mình là Trợ lý AI UrbanMart. Mình có thể giúp bạn tìm sản phẩm còn hàng, so sánh giá, gợi ý công thức nấu ăn, kiểm tra mã giảm giá, tra cứu đơn hàng hoặc giải đáp chính sách giao hàng của chi nhánh.",
+                    List.of(),
+                    List.of(),
+                    null,
+                    List.of(),
+                    List.of(),
+                    QUICK_REPLIES,
+                    OffsetDateTime.now(ZoneOffset.UTC)
+            );
+            historyPort.ifPresent(port -> port.recordTurn(
+                    customerId,
+                    request.branchId(),
+                    request.sessionId(),
+                    request.message(),
+                    response
+            ));
+            return response;
+        }
 
         List<ProductCandidate> productCandidates = loadProductCandidates(request);
         CartVoucherContext cartContext = orderService.getCartVoucherContext(

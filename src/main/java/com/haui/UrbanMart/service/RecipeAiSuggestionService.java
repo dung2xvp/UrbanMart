@@ -156,6 +156,7 @@ public class RecipeAiSuggestionService {
     ) {
         List<RecipeAiSuggestionsResponse.Ingredient> ingredients =
                 recipe.getIngredients().stream()
+                        .filter(ing -> ing.getProduct() != null)
                         .map(RecipeAiSuggestionService::toIngredient)
                         .toList();
         return new RecipeAiSuggestionsResponse.Suggestion(

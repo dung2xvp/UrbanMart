@@ -68,9 +68,14 @@ public class ChatIntentClassifier {
             return ChatIntent.HEALTH_ALLERGY;
         }
         if (containsAny(normalized,
-                "nguyen lieu", "cong thuc", "nau gi", "an gi", "mon an",
-                "combo", "thuc don", "bua toi", "bua trua", "bua sang")) {
+                "nguyen lieu", "cong thuc", "nau gi", "mon an",
+                "combo", "thuc don", "bua toi", "bua trua", "bua sang")
+                || Pattern.compile("\\ban gi\\b").matcher(normalized).find()) {
             return ChatIntent.RECIPE_SUGGESTION;
+        }
+        if (containsAny(normalized,
+                "xin chao", "chao ban", "hello", "ban giup duoc gi", "giup duoc gi", "ho tro gi")) {
+            return ChatIntent.GENERAL;
         }
         if (containsAny(normalized,
                 "xuat xu", "bao quan", "han su dung", "tuoi trong ngay",

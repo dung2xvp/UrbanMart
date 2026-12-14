@@ -396,6 +396,7 @@ public class RecipeService {
     private RecipeAdminResponse toAdminResponse(Recipe recipe, boolean includeIngredients) {
         List<RecipeAdminResponse.Ingredient> ingredients = includeIngredients
                 ? recipe.getIngredients().stream()
+                .filter(ingredient -> ingredient.getProduct() != null)
                 .sorted(Comparator.comparingInt(RecipeIngredient::getSortOrder))
                 .map(ingredient -> {
                     Product product = ingredient.getProduct();

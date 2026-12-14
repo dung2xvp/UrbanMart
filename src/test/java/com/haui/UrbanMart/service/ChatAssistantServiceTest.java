@@ -315,6 +315,40 @@ class ChatAssistantServiceTest {
     }
 
     @Test
+    void generalGreetingReturnsHelpfulTextWithoutSearchingCatalog() {
+        ChatClient.Builder builder = mock(ChatClient.Builder.class);
+        when(builder.build()).thenReturn(mock(ChatClient.class));
+        ProductService productService = mock(ProductService.class);
+        BranchInventoryRepository branchInventoryRepository = mock(BranchInventoryRepository.class);
+        VoucherService voucherService = mock(VoucherService.class);
+        OrderService orderService = mock(OrderService.class);
+        ChatIntentClassifier intentClassifier = mock(ChatIntentClassifier.class);
+        when(intentClassifier.classify(any(), any())).thenReturn(ChatIntent.GENERAL);
+
+        ChatAssistantService service = new ChatAssistantService(
+                builder,
+                new ObjectMapper(),
+                productService,
+                branchInventoryRepository,
+                voucherService,
+                orderService,
+                intentClassifier,
+                List.of(),
+                Optional.empty()
+        );
+        ChatMessageResponse response = service.send(
+                UUID.randomUUID(),
+                new ChatRequest(ChatMode.AI, "sess-greet", "Xin chào, bạn giúp được gì cho tôi?", UUID.randomUUID(), null, null)
+        );
+
+        assertEquals(ChatResponseType.TEXT, response.type());
+        assertTrue(response.replyText().contains("UrbanMart"));
+        assertTrue(response.suggestedProducts().isEmpty());
+        verifyNoInteractions(productService);
+        verifyNoInteractions(branchInventoryRepository);
+    }
+
+    @Test
     void delegatesToMatchingIntentHandlerAndRecordsHistory() {
         ChatClient.Builder builder = mock(ChatClient.Builder.class);
         when(builder.build()).thenReturn(mock(ChatClient.class));

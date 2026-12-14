@@ -218,6 +218,12 @@ public class CatalogCommerceChatHandler implements ChatIntentHandler {
         UUID branchId = context.request().branchId();
         String message = context.request().message();
         List<ScoredProduct> selected = findProductsToCompare(branchId, message);
+        if (selected.size() < 2) {
+            List<ScoredProduct> fromHistory = findProductsToCompareFromHistory(branchId, context.recentHistory());
+            if (fromHistory.size() >= 2) {
+                selected = fromHistory;
+            }
+        }
 
         if (selected.size() < 2) {
             List<ChatMessageResponse.SuggestedProduct> single = selected.stream()
@@ -347,6 +353,35 @@ public class CatalogCommerceChatHandler implements ChatIntentHandler {
             }
         }
         return List.copyOf(picked.values());
+    }
+
+    private List<ScoredProduct> findProductsToCompareFromHistory(UUID branchId, List<ChatHistoryEntry> recentHistory) {
+        if (recentHistory == null || recentHistory.isEmpty()) {
+            return List.of();
+        }
+        for (int i = recentHistory.size() - 1; i >= 0; i--) {
+            ChatHistoryEntry entry = recentHistory.get(i);
+            if (entry == null || entry.text() == null || entry.text().isBlank()) {
+                continue;
+            }
+            if (entry.type() == ChatResponseType.PRODUCT_LIST || entry.type() == ChatResponseType.PRODUCT_COMPARISON) {
+                List<ScoredProduct> candidates = findProductsToCompare(branchId, entry.text());
+                if (candidates.size() >= 2) {
+                    return candidates;
+                }
+            }
+        }
+        for (int i = recentHistory.size() - 1; i >= 0; i--) {
+            ChatHistoryEntry entry = recentHistory.get(i);
+            if (entry == null || entry.text() == null || entry.text().isBlank()) {
+                continue;
+            }
+            List<ScoredProduct> candidates = findProductsToCompare(branchId, entry.text());
+            if (candidates.size() >= 2) {
+                return candidates;
+            }
+        }
+        return List.of();
     }
 
     private void fetchProducts(

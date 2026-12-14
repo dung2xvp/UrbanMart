@@ -191,6 +191,52 @@ class CatalogCommerceChatHandlerTest {
         assertTrue(result.replyText().contains("chưa có mô tả chi tiết"));
     }
 
+    @Test
+    void resolvesComparisonProductsFromRecentHistoryWhenPronounUsed() {
+        ChatClient.Builder builder = mock(ChatClient.Builder.class);
+        ChatClient chatClient = mock(ChatClient.class);
+        when(builder.build()).thenReturn(chatClient);
+
+        ProductService productService = mock(ProductService.class);
+        BranchInventoryRepository inventoryRepo = mock(BranchInventoryRepository.class);
+        UUID branchId = UUID.randomUUID();
+        UUID beefId = UUID.randomUUID();
+        UUID porkId = UUID.randomUUID();
+
+        ProductResponse beef = product(beefId, "BO-THAN", "Thịt bò thăn", UUID.randomUUID(),
+                "Thịt", "UrbanMart", "kg", BigDecimal.valueOf(250000), BigDecimal.valueOf(250000), true, null, 12);
+        ProductResponse pork = product(porkId, "HEO-BACHI", "Thịt heo ba chỉ", UUID.randomUUID(),
+                "Thịt", "UrbanMart", "kg", BigDecimal.valueOf(150000), BigDecimal.valueOf(150000), true, null, 10);
+
+        when(productService.getProducts(eq(branchId), any(), any(), anyBoolean(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(org.springframework.data.domain.Page.empty());
+        when(productService.getProducts(eq(branchId), org.mockito.ArgumentMatchers.argThat(k -> k != null && k.contains("bo")), any(), anyBoolean(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(new PageImpl<>(List.of(beef)));
+        when(productService.getProducts(eq(branchId), org.mockito.ArgumentMatchers.argThat(k -> k != null && k.contains("heo")), any(), anyBoolean(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(new PageImpl<>(List.of(pork)));
+        when(inventoryRepo.findAllByBranchIdAndProduct_IdIn(eq(branchId), any()))
+                .thenReturn(List.of(inventory(beefId, 12, 0), inventory(porkId, 10, 0)));
+
+        CatalogCommerceChatHandler handler = new CatalogCommerceChatHandler(
+                builder, new ObjectMapper(), productService, inventoryRepo
+        );
+
+        List<ChatHistoryEntry> history = List.of(
+                new ChatHistoryEntry("USER", "Gợi ý sản phẩm thịt", ChatResponseType.TEXT),
+                new ChatHistoryEntry("BOT", "Mình tìm thấy 2 sản phẩm phù hợp: Thịt bò thăn, Thịt heo ba chỉ.", ChatResponseType.PRODUCT_LIST)
+        );
+
+        ChatTurnResult result = handler.handle(new ChatIntentContext(
+                UUID.randomUUID(),
+                new ChatRequest(ChatMode.AI, "s-5", "So sánh các sản phẩm này", branchId, null, null),
+                ChatIntent.PRODUCT_COMPARISON,
+                history
+        ));
+
+        assertEquals(ChatResponseType.PRODUCT_COMPARISON, result.type());
+        assertEquals(2, result.suggestedProducts().size());
+    }
+
     private static ProductResponse product(
             UUID id, String sku, String name, UUID catId, String catName, String brandName,
             String unit, BigDecimal base, BigDecimal display, boolean dailyFresh, String desc, int stock

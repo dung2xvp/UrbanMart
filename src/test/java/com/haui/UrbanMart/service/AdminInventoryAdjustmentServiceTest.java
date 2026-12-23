@@ -7,10 +7,17 @@ import com.haui.UrbanMart.entity.Product;
 import com.haui.UrbanMart.entity.User;
 import com.haui.UrbanMart.exception.BadRequestException;
 import com.haui.UrbanMart.repository.InventoryMovementRepository;
+import jakarta.persistence.criteria.CriteriaBuilder;
+import jakarta.persistence.criteria.CriteriaQuery;
+import jakarta.persistence.criteria.Path;
+import jakarta.persistence.criteria.Predicate;
+import jakarta.persistence.criteria.Root;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -18,6 +25,8 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -26,6 +35,7 @@ import static org.mockito.Mockito.when;
 class AdminInventoryAdjustmentServiceTest {
 
     @Test
+    @SuppressWarnings("unchecked")
     void returnsPaginatedDecreaseDetailsAndNormalizesReasonFilter() {
         UUID branchId = UUID.randomUUID();
         UUID productId = UUID.randomUUID();
@@ -61,15 +71,8 @@ class AdminInventoryAdjustmentServiceTest {
         movement.setCreatedAt(createdAt);
 
         InventoryMovementRepository repository = mock(InventoryMovementRepository.class);
-        when(repository.findDecreases(
-                InventoryMovementType.ADJUSTMENT,
-                branchId,
-                productId,
-                "EXPIRED",
-                from,
-                to,
-                pageable
-        )).thenReturn(new PageImpl<>(List.of(movement), pageable, 6));
+        when(repository.findAll(any(Specification.class), eq(pageable)))
+                .thenReturn(new PageImpl<>(List.of(movement), pageable, 6));
 
         var result = new AdminInventoryAdjustmentService(repository).getDecreases(
                 branchId,
@@ -97,15 +100,42 @@ class AdminInventoryAdjustmentServiceTest {
         assertEquals(actorId, result.content().getFirst().performedById());
         assertEquals("Nhân viên chi nhánh", result.content().getFirst().performedByName());
         assertEquals(createdAt, result.content().getFirst().createdAt());
-        verify(repository).findDecreases(
-                InventoryMovementType.ADJUSTMENT,
-                branchId,
-                productId,
-                "EXPIRED",
-                from,
-                to,
-                pageable
-        );
+
+        ArgumentCaptor<Specification<InventoryMovement>> specCaptor =
+                ArgumentCaptor.forClass(Specification.class);
+        verify(repository).findAll(specCaptor.capture(), eq(pageable));
+
+        Root<InventoryMovement> root = mock(Root.class);
+        CriteriaQuery<?> query = mock(CriteriaQuery.class);
+        CriteriaBuilder cb = mock(CriteriaBuilder.class);
+        Path<Object> movementTypePath = mock(Path.class);
+        Path<Integer> onHandDeltaPath = mock(Path.class);
+        Path<Object> branchPath = mock(Path.class);
+        Path<Object> branchIdPath = mock(Path.class);
+        Path<Object> productPath = mock(Path.class);
+        Path<Object> productIdPath = mock(Path.class);
+        Path<Object> reasonPath = mock(Path.class);
+        Path<OffsetDateTime> createdAtPath = mock(Path.class);
+
+        when(root.get("movementType")).thenReturn(movementTypePath);
+        when(root.<Integer>get("onHandDelta")).thenReturn(onHandDeltaPath);
+        when(root.get("branch")).thenReturn(branchPath);
+        when(branchPath.get("id")).thenReturn(branchIdPath);
+        when(root.get("product")).thenReturn(productPath);
+        when(productPath.get("id")).thenReturn(productIdPath);
+        when(root.get("reason")).thenReturn(reasonPath);
+        when(root.<OffsetDateTime>get("createdAt")).thenReturn(createdAtPath);
+        when(cb.and(any(Predicate[].class))).thenReturn(mock(Predicate.class));
+
+        specCaptor.getValue().toPredicate(root, query, cb);
+
+        verify(cb).equal(movementTypePath, InventoryMovementType.ADJUSTMENT);
+        verify(cb).lessThan(onHandDeltaPath, 0);
+        verify(cb).equal(branchIdPath, branchId);
+        verify(cb).equal(productIdPath, productId);
+        verify(cb).equal(reasonPath, "EXPIRED");
+        verify(cb).greaterThanOrEqualTo(createdAtPath, from);
+        verify(cb).lessThanOrEqualTo(createdAtPath, to);
     }
 
     @Test
